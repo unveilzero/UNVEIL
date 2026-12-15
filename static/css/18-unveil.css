@@ -58,6 +58,60 @@
 @media (max-width: 768px) { .unveil-shield-mini { display: inline-flex; } }
 .sidebar-header .sidebar-brand { margin-left: 6px; }
 
+/* Floor: read-only view of agent runs, scheduled tasks and waiting approvals. */
+.unveil-floor-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px;
+  font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; cursor: pointer;
+  color: var(--color-accent); background: transparent;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+.unveil-floor-btn:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.unveil-floor-btn:focus-visible, .unveil-floor-mini:focus-visible, .unveil-floor-action:focus-visible {
+  outline: 2px solid var(--color-accent); outline-offset: 2px;
+}
+.unveil-floor-count:not(:empty), .unveil-floor-mini {
+  color: var(--bg); background: var(--color-warning); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.unveil-floor-count:not(:empty) { min-width: 16px; padding: 0 4px; border-radius: 8px; text-align: center; }
+.unveil-floor-mini {
+  display: none; position: fixed; z-index: 3000; left: calc(max(12px, env(safe-area-inset-left, 0px)) + 40px);
+  top: calc(env(safe-area-inset-top, 0px) + 6px); width: 44px; height: 44px; padding: 0; border: 0;
+  border-radius: 50%; font-size: 14px; cursor: pointer;
+}
+@media (max-width: 768px) { .unveil-floor-mini:not([hidden]) { display: inline-block; } }
+.unveil-floor:not([hidden]) {
+  position: fixed; inset: 0; z-index: 3500; display: flex; flex-direction: column; gap: 12px; overflow: auto;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) max(12px, env(safe-area-inset-right, 0px))
+    calc(env(safe-area-inset-bottom, 0px) + 16px) max(12px, env(safe-area-inset-left, 0px));
+  color: var(--fg); background: var(--bg); font-size: 13px; line-height: 1.45;
+}
+.unveil-floor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.unveil-floor-title { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+.unveil-floor-note { flex: 1 1 200px; color: var(--color-muted); }
+.unveil-floor-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+.unveil-floor-section, .unveil-floor-console {
+  display: grid; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+}
+.unveil-floor-section-title { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.unveil-floor-empty, .unveil-floor-row-detail { color: var(--color-muted); }
+.unveil-floor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.unveil-floor-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-muted); }
+.unveil-floor-row[data-state="running"] .unveil-floor-dot, .unveil-floor-row[data-state="active"] .unveil-floor-dot { background: var(--color-success); }
+.unveil-floor-row[data-state="waiting"] .unveil-floor-dot { background: var(--color-warning); }
+.unveil-floor-row[data-state="error"] .unveil-floor-dot { background: var(--color-error); }
+.unveil-floor-row-words { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.unveil-floor-row-title { font-weight: 600; }
+.unveil-floor-action {
+  min-height: 44px; padding: 0 14px; border-radius: 8px; cursor: pointer; font: inherit;
+  color: var(--color-accent); background: transparent; border: 1px solid var(--border);
+}
+.unveil-floor-action:hover { background: color-mix(in srgb, var(--color-accent) 12%, transparent); }
+.unveil-floor-console { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.unveil-floor-line { padding-left: 8px; border-left: 2px solid var(--border); overflow-wrap: anywhere; }
+.unveil-floor-line[data-kind="done"] { border-left-color: var(--color-success); }
+.unveil-floor-line[data-kind="failed"] { border-left-color: var(--color-error); color: var(--color-error); }
+.unveil-floor-line[data-kind="round"] { color: var(--color-muted); }
+
 /* Skill switched off by the user: still listed, visibly inactive. */
 .skill-card.skill-switched-off .skill-card-textcol { opacity: 0.45; }
 .skill-enabled-switch { flex: 0 0 auto; margin-right: 6px; }

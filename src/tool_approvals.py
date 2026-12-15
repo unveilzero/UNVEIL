@@ -608,6 +608,18 @@ class ToolApprovalStore:
             self._purge_expired_locked(now)
             return self._pending.get(str(approval_id or ""))
 
+    def pending_for_owner(self, owner: Any) -> list[PendingToolApproval]:
+        """Return one owner's pending actions that have not expired, oldest first."""
+        now = time.time()
+        normalized_owner = _normalized_owner(owner)
+        with self._lock:
+            self._purge_expired_locked(now)
+            waiting = [
+                pending for pending in self._pending.values()
+                if pending.owner == normalized_owner
+            ]
+        return sorted(waiting, key=lambda pending: pending.created_at)
+
     def retire_for_session(self, *, owner: Any, session_id: Any) -> bool:
         """Discard pending actions superseded by an ordinary user turn.
 
