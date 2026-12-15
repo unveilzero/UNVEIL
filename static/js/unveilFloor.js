@@ -1,12 +1,20 @@
 // UNVEIL Floor: a read-only view of the person's own agent runs, scheduled
 // tasks and the approvals that wait for them. It polls /api/floor/status and
 // reads a live run through the existing /api/chat/resume stream.
+// The village shows each agent as a figure that walks between its room, the
+// outside source it reads, the guard gate and the hall where approvals wait.
 // It changes nothing. A person answers an approval in the chat of that run.
 import { consoleLine, timeLeft } from './unveilFloorConsole.js';
+import { streetPath, villageLayout } from './unveilFloorVillage.js';
 
-const POLL_MS = 15000;
+const OPEN_POLL_MS = 3000;
+const CLOSED_POLLS_SKIPPED = 4;
+const WALK_MS_PER_UNIT = 75;
+const walkers = new Map();
 let floorOpen = false;
 let stream = null;
+let drawnGround = '';
+let chosen = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -74,8 +82,152 @@ function watch(consoleBox, run) {
   source.onerror = () => end('failed', 'The stream closed. The run ended or the connection was lost.');
 }
 
-function render(lists, consoleBox, report, close) {
+// Put a part of the village at its place. The style sheet reads these values.
+function place(node, values) {
+  Object.entries(values).forEach(([name, value]) => node.style.setProperty('--' + name, String(value)));
+  return node;
+}
+
+// Move a figure to a point in `ms` milliseconds. The words above it stay inside the village box.
+function stand(walker, point, ms) {
+  walker.node.dataset.face = point.x < walker.x ? 'left' : 'right';
+  walker.node.dataset.side = point.x < 35 ? 'left' : point.x > 65 ? 'right' : 'middle';
+  walker.node.dataset.high = String(point.y < 30);
+  walker.x = point.x;
+  walker.y = point.y;
+  place(walker.node, { x: point.x, y: point.y, ms });
+}
+
+// Walk a figure along its path, one straight part at a time.
+function step(walker) {
+  const next = walker.path.shift();
+  walker.node.dataset.walking = String(Boolean(next));
+  if (!next) { walker.timer = 0; return; }
+  const ms = Math.round(Math.hypot(next.x - walker.x, next.y - walker.y) * WALK_MS_PER_UNIT);
+  stand(walker, next, ms);
+  walker.timer = setTimeout(() => step(walker), ms);
+}
+
+function showTip(id) {
+  walkers.forEach((walker, key) => { walker.node.dataset.tipped = String(key === id); });
+}
+
+function figure(agent, consoleBox) {
+  const node = el('button', 'unveil-floor-agent');
+  node.type = 'button';
+  const body = el('span', 'unveil-floor-figure');
+  ['carry', 'head', 'body', 'leg', 'leg'].forEach((part) => body.appendChild(el('span', 'unveil-floor-' + part)));
+  const name = el('span', 'unveil-floor-agent-name');
+  const tipTitle = el('span', 'unveil-floor-row-title');
+  const tipDetail = el('span', 'unveil-floor-tip-detail');
+  const tip = el('span', 'unveil-floor-tip');
+  tip.append(tipTitle, tipDetail);
+  node.append(body, name, tip);
+  const walker = { node, name, tipTitle, tipDetail, run: agent.run, x: agent.x, y: agent.y, path: [], timer: 0 };
+  node.addEventListener('click', () => {
+    chosen = agent.id;
+    showTip(chosen);
+    if (walker.run.status === 'running') watch(consoleBox, walker.run);
+    else consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'The run of ' + walker.run.name + ' ended. Open its chat to read it.'));
+  });
+  stand(walker, agent, 0);
+  return walker;
+}
+
+// Put each agent of the report in the village. A figure that is there already walks to its new place.
+function drawAgents(map, layout, consoleBox) {
+  const seen = new Set();
+  layout.agents.forEach((agent) => {
+    seen.add(agent.id);
+    let walker = walkers.get(agent.id);
+    if (!walker) {
+      walker = figure(agent, consoleBox);
+      walkers.set(agent.id, walker);
+      map.appendChild(walker.node);
+    }
+    walker.run = agent.run;
+    const node = walker.node;
+    node.dataset.slot = agent.slot;
+    node.dataset.state = agent.state;
+    node.dataset.carry = agent.carry;
+    node.setAttribute('aria-label', agent.run.name + ', ' + agent.state + '. Show its console.');
+    walker.name.textContent = agent.run.name;
+    walker.tipTitle.textContent = agent.tip ? agent.tip.text : '';
+    walker.tipDetail.textContent = agent.tip ? agent.tip.sub : '';
+    const goal = walker.path.length ? walker.path[walker.path.length - 1] : walker;
+    if (goal.x !== agent.x || goal.y !== agent.y) {
+      walker.path = streetPath(walker, agent);
+      if (!walker.timer) step(walker);
+    }
+  });
+  walkers.forEach((walker, id) => {
+    if (seen.has(id)) return;
+    clearTimeout(walker.timer);
+    walker.node.remove();
+    walkers.delete(id);
+  });
+  showTip(layout.tipped);
+}
+
+// The parts of the village that do not walk: the outside, the gate, the rooms, the board and the hall.
+function groundParts(layout, report, lists) {
+  const gate = el('div', 'unveil-floor-gate');
+  gate.dataset.state = layout.stops ? 'stopped' : 'cleared';
+  gate.append(el('span', null, 'Guard gate'), el('span', 'unveil-floor-gate-way'),
+    el('span', null, layout.stops ? layout.stops + ' stopped in 10 minutes' : 'each page is checked'));
+  const parts = [el('div', 'unveil-floor-outside', 'Outside: the web'), gate];
+  layout.sources.forEach((source) => parts.push(place(el('div', 'unveil-floor-source', source.name), { x: source.x })));
+  layout.rooms.forEach((room) => {
+    const node = place(el('div', 'unveil-floor-room'), { x: room.left, y: room.top });
+    node.dataset.slot = room.slot;
+    node.dataset.side = room.side;
+    node.dataset.state = room.name ? (room.busy ? 'busy' : 'quiet') : 'vacant';
+    node.appendChild(el('span', 'unveil-floor-room-name', room.name || 'Vacant'));
+    if (room.name) node.appendChild(el('span', 'unveil-floor-desk'));
+    parts.push(node);
+  });
+  const board = button('Scheduled', () => lists.children[2].scrollIntoView({ block: 'nearest' }));
+  board.classList.add('unveil-floor-board');
+  board.appendChild(el('span', 'unveil-floor-row-detail', report.tasks.length + ' tasks'));
+  const hall = button('Needs you · ' + report.approvals.length, () => lists.children[0].scrollIntoView({ block: 'nearest' }));
+  hall.classList.add('unveil-floor-hall');
+  hall.dataset.state = report.approvals.length ? 'waiting' : 'clear';
+  hall.appendChild(el('span', 'unveil-floor-row-detail', report.approvals.length ? 'tap to answer' : 'nothing waits'));
+  parts.push(board, hall);
+  if (!layout.agents.length) parts.push(el('div', 'unveil-floor-vacant', 'No agent run is in memory. An agent shows here when a chat or a task runs.'));
+  if (layout.notShown) parts.push(el('div', 'unveil-floor-more', layout.notShown + ' more agents are in the list.'));
+  return parts;
+}
+
+function clearVillage(village) {
+  walkers.forEach((walker) => clearTimeout(walker.timer));
+  walkers.clear();
+  drawnGround = '';
+  village.replaceChildren();
+}
+
+// Draw the ground again only when the report changes what it shows, so that motion does not start again.
+function drawVillage(village, lists, consoleBox, report) {
+  if (!village.firstChild) {
+    const map = el('div', 'unveil-floor-map');
+    map.appendChild(el('div', 'unveil-floor-ground'));
+    village.append(el('div', 'unveil-floor-stats'), map);
+  }
+  const [stats, map] = village.children;
+  const layout = villageLayout(report, chosen);
+  stats.textContent = 'Agents ' + layout.working + ' of ' + report.runs.length + ' working · Needs you '
+    + report.approvals.length + ' · Scheduled ' + report.tasks.length;
+  const ground = JSON.stringify([layout.rooms, layout.sources, layout.stops, layout.notShown, report.approvals.length, report.tasks.length]);
+  if (ground !== drawnGround) {
+    drawnGround = ground;
+    map.firstChild.replaceChildren(...groundParts(layout, report, lists));
+  }
+  drawAgents(map, layout, consoleBox);
+}
+
+function render(village, lists, consoleBox, report, close) {
   if (!report) {
+    clearVillage(village);
     lists.replaceChildren(el('div', 'unveil-floor-empty', 'The Floor status could not be read.'));
     return;
   }
@@ -94,6 +246,7 @@ function render(lists, consoleBox, report, close) {
     section('Agent runs', runs, 'No agent run is in memory.'),
     section('Scheduled tasks', tasks, 'No scheduled task is active or paused.'),
   );
+  drawVillage(village, lists, consoleBox, report);
 }
 
 function mount() {
@@ -124,11 +277,12 @@ function mount() {
   const bar = el('div', 'unveil-floor-bar');
   bar.appendChild(el('h2', 'unveil-floor-title', 'Floor'));
   bar.appendChild(el('span', 'unveil-floor-note', 'Read only. You answer an approval in its chat.'));
+  const village = el('div', 'unveil-floor-village');
   const lists = el('div', 'unveil-floor-lists');
   const consoleBox = el('div', 'unveil-floor-console');
   const close = () => { floorOpen = false; floor.hidden = true; stopStream(); };
   bar.appendChild(button('Close', close));
-  floor.append(bar, lists, consoleBox);
+  floor.append(bar, village, lists, consoleBox);
   document.body.appendChild(floor);
 
   const poll = async () => {
@@ -143,12 +297,12 @@ function mount() {
     mini.hidden = !waiting;
     mini.textContent = String(waiting);
     mini.setAttribute('aria-label', waiting + ' approvals wait for you. Open the Floor.');
-    if (floorOpen) render(lists, consoleBox, report, close);
+    if (floorOpen) render(village, lists, consoleBox, report, close);
   };
   const open = () => {
     floorOpen = true;
     floor.hidden = false;
-    consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'Choose Console on a running agent to read its tool calls.'));
+    consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'Tap an agent in the village to read its tool calls.'));
     poll();
   };
   opener.addEventListener('click', open);
@@ -156,7 +310,12 @@ function mount() {
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && floorOpen) close(); });
 
   poll();
-  setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
+  // The open Floor is read at each turn. The closed Floor is read at each fifth turn, for the count.
+  let turn = 0;
+  setInterval(() => {
+    turn += 1;
+    if (!document.hidden && (floorOpen || turn % (CLOSED_POLLS_SKIPPED + 1) === 0)) poll();
+  }, OPEN_POLL_MS);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 }
 

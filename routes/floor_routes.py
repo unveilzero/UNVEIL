@@ -9,12 +9,44 @@ from fastapi import APIRouter, Request
 from core.database import ScheduledTask, SessionLocal
 from routes.task.task_routes import _display_task_name
 from src import agent_runs
+from src.agent_trace import _native_sse_payload
 from src.auth_helpers import effective_user, owner_filter, require_user
 from src.tool_approvals import tool_approval_store
+from src.tool_capabilities import ResultIntegrity, capabilities_for_tool
+from src.unveil_guard import get_guard
+from src.unveil_guard.guard import RECENT_BLOCK_SECONDS
+
+# The newest events of a run that are read to find the tool it uses now.
+_NEWEST_EVENTS = 400
+_MAX_COMMAND_CHARS = 300
 
 
 def _utc_text(moment):
     return moment.isoformat() + "Z" if moment else None
+
+
+def _tool_now(session_id):
+    """The newest tool event of a running agent, for display, or None."""
+    run = agent_runs.get_active_run(session_id)
+    if run is None:
+        return None
+    for raw in reversed(run.buffer[-_NEWEST_EVENTS:]):
+        event = _native_sse_payload(raw)
+        if isinstance(event, dict) and event.get("type") in ("tool_start", "tool_output"):
+            tool = str(event.get("tool") or "")
+            return {"tool": tool, "command": str(event.get("command") or "")[:_MAX_COMMAND_CHARS],
+                    "working": event["type"] == "tool_start",
+                    "outside": capabilities_for_tool(tool).result_integrity is ResultIntegrity.EXTERNAL_UNTRUSTED}
+    return None
+
+
+def _recent_stops(owner, now):
+    """How many times the guard stopped something for each session of this owner in the recent window."""
+    stops = {}
+    for row in get_guard().status()["recent"]:
+        if row["decision"] == "BLOCK" and row["owner"] == (owner or "") and now - row["at"] < RECENT_BLOCK_SECONDS:
+            stops[row["session"]] = stops.get(row["session"], 0) + 1
+    return stops
 
 
 def setup_floor_routes(session_manager) -> APIRouter:
@@ -24,9 +56,13 @@ def setup_floor_routes(session_manager) -> APIRouter:
     def status(request: Request):
         require_user(request)
         owner = effective_user(request)
+        now = time.time()
         sessions = session_manager.get_sessions_for_user(owner)
+        stops = _recent_stops(owner, now)
+        # The guard keeps the first 12 characters of a session id in each record.
         runs = [
-            {"session_id": session_id, "name": session.name, "model": session.model, "status": state}
+            {"session_id": session_id, "name": session.name, "model": session.model, "status": state,
+             "now": _tool_now(session_id), "stops": stops.get(session_id[:12], 0)}
             for session_id, session in sessions.items()
             if (state := agent_runs.get_status(session_id)) is not None
         ]
@@ -49,6 +85,6 @@ def setup_floor_routes(session_manager) -> APIRouter:
              "created_at": pending.created_at, "expires_at": pending.expires_at}
             for pending in tool_approval_store.pending_for_owner(owner)
         ]
-        return {"now": time.time(), "runs": runs, "tasks": tasks, "approvals": approvals}
+        return {"now": now, "runs": runs, "tasks": tasks, "approvals": approvals}
 
     return router
