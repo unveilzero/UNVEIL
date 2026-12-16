@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  # For the one-time run in style-values.yml. This line is on the check branch only.
+  workflow_call:
 
 # Least privilege: none of the jobs write to the repo.
 permissions:

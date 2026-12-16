@@ -1,0 +1,69 @@
+# One-time run for the branch ci/dev-merge-check. It runs the tests of ci.yml on
+# this branch. It also captures the computed style values of the app with a browser
+# and offers them as a download, so that a new record of
+# tests/css_snapshot/baseline.json can be reviewed before it is made.
+# Remove this file before a merge.
+name: Branch run (one time)
+
+on:
+  push:
+    branches: [ci/dev-merge-check]
+
+# Least privilege: the job reads the code and writes nothing to the repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: style-values-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+
+  style-values:
+    name: Capture style values
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        with:
+          node-version: "22.23.4"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Capture the values and compare them with the baseline
+        run: |
+          mkdir -p "$RUNNER_TEMP/style-values"
+          python scripts/css_snapshot.py --dump "$RUNNER_TEMP/style-values/values.json" \
+            | tee "$RUNNER_TEMP/style-values/compare.txt" || true
+      - name: Print the summary of the values
+        run: |
+          python - "$RUNNER_TEMP/style-values/values.json" <<'PY'
+          import collections, json, sys
+          sys.path.insert(0, "scripts")
+          import css_snapshot
+          values = json.load(open(sys.argv[1], encoding="utf-8"))
+          print("SUMMARY-START")
+          print(json.dumps(css_snapshot.summarize(values), sort_keys=True))
+          print("SUMMARY-END")
+          for name in ("color", "background-color", "border-top-color", "font-family"):
+              counts = collections.Counter(
+                  measured[name]
+                  for page in values.values() for variant in page.values() for measured in variant.values()
+                  if isinstance(measured, dict) and name in measured)
+              print(name, counts.most_common(12))
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: style-values
+          path: ${{ runner.temp }}/style-values
+          if-no-files-found: error
+          retention-days: 7
