@@ -103,17 +103,57 @@ def test_status_lists_only_the_rows_of_the_person_who_asks(floor, person, other)
 
 def test_status_gives_the_newest_tool_of_a_run_and_the_recent_guard_stops_of_its_owner(floor):
     alice = floor.client.get("/api/floor/status", headers={"x-test-user": "alice"}).json()["runs"][0]
-    assert alice["now"] == {"tool": "web_fetch", "command": PAGE, "working": True, "outside": True}
+    assert alice["now"] == {"tool": "web_fetch", "command": PAGE, "working": True, "outside": True, "source": "forum.example"}
     assert alice["stops"] == 1
     bob = floor.client.get("/api/floor/status", headers={"x-test-user": "bob"}).json()["runs"][0]
     assert bob["now"] is None
     assert bob["stops"] == 0
+    assert bob["history"] == {"calls": 0, "newest": [], "sources_total": 0, "sources": []}
 
 
 def test_status_gives_a_finished_tool_in_the_workspace_and_cuts_a_long_command(floor):
     floor.buffers["chat-alice"].append(_sse({"type": "tool_output", "tool": "bash", "command": "x" * 900, "exit_code": 0}))
     now = floor.client.get("/api/floor/status", headers={"x-test-user": "alice"}).json()["runs"][0]["now"]
-    assert (now["tool"], now["working"], now["outside"], len(now["command"])) == ("bash", False, False, 300)
+    assert (now["tool"], now["working"], now["outside"], now["source"], len(now["command"])) == ("bash", False, False, "", 300)
+
+
+def test_status_gives_the_history_of_a_run_with_the_reads_of_each_source(floor):
+    for command in (PAGE, "https://docs.example/a", "https://FORUM.example:8443/b?c=1", "words with no address"):
+        floor.buffers["chat-alice"].append(_sse({"type": "tool_start", "tool": "web_fetch", "command": command}))
+        floor.buffers["chat-alice"].append(_sse({"type": "tool_output", "tool": "web_fetch", "command": command, "exit_code": 0}))
+    floor.buffers["chat-alice"].append(_sse({"delta": 'reply text with the words "tool_start" in it'}))
+    history = floor.client.get("/api/floor/status", headers={"x-test-user": "alice"}).json()["runs"][0]["history"]
+    assert history["calls"] == 6
+    assert history["newest"] == [{"tool": "bash", "command": "ls"}] + [
+        {"tool": "web_fetch", "command": command}
+        for command in (PAGE, PAGE, "https://docs.example/a", "https://FORUM.example:8443/b?c=1", "words with no address")]
+    assert history["sources_total"] == 3
+    assert history["sources"] == [{"name": "forum.example", "reads": 3}, {"name": "docs.example", "reads": 1},
+                                  {"name": "web_fetch", "reads": 1}]
+
+
+def test_history_lists_the_newest_calls_and_the_most_read_sources_only(floor):
+    for number in range(30):
+        floor.buffers["chat-alice"].append(_sse({"type": "tool_start", "tool": "web_fetch", "command": f"https://site-{number:02}.example/"}))
+    history = floor.client.get("/api/floor/status", headers={"x-test-user": "alice"}).json()["runs"][0]["history"]
+    assert (history["calls"], history["sources_total"], len(history["sources"]), len(history["newest"])) == (32, 31, 20, 8)
+    assert history["newest"][-1] == {"tool": "web_fetch", "command": "https://site-29.example/"}
+    assert history["sources"][0] == {"name": "forum.example", "reads": 1}
+
+
+def test_a_run_that_ended_keeps_its_history_and_has_no_tool_in_use(floor, monkeypatch):
+    monkeypatch.setattr(agent_runs._RUNS["chat-alice"], "status", "done")
+    alice = floor.client.get("/api/floor/status", headers={"x-test-user": "alice"}).json()["runs"][0]
+    assert (alice["status"], alice["now"], alice["history"]["calls"]) == ("done", None, 2)
+    assert alice["history"]["sources"] == [{"name": "forum.example", "reads": 1}]
+
+
+def test_the_name_of_a_source_is_the_host_alone():
+    from routes.floor_routes import _source_name
+
+    assert _source_name("web_fetch", "GET https://reader:word@Host.Example:8443/path?x=1 now") == "host.example"
+    assert _source_name("web_search", "words with no address") == "web_search"
+    assert _source_name("web_fetch", "https://[not-an-address/") == "web_fetch"
 
 
 def test_status_holds_no_approval_id_and_no_sealed_input(floor):
@@ -146,8 +186,8 @@ def test_pending_for_owner_gives_the_oldest_first_and_leaves_out_expired_ones(mo
 
 
 def _script(call):
-    js = (f"import {{ consoleLine, timeLeft }} from '{(_SCRIPTS / 'unveilFloorConsole.js').as_posix()}';"
-          f"import {{ sourceName, streetPath, villageLayout }} from '{(_SCRIPTS / 'unveilFloorVillage.js').as_posix()}';"
+    js = (f"import {{ consoleLine, historyLines, pathLevel, timeLeft }} from '{(_SCRIPTS / 'unveilFloorConsole.js').as_posix()}';"
+          f"import {{ streetPath, villageLayout }} from '{(_SCRIPTS / 'unveilFloorVillage.js').as_posix()}';"
           f"console.log(JSON.stringify({call}));")
     proc = subprocess.run(["node", "--input-type=module"], input=js, capture_output=True, text=True,
                           cwd=str(_REPO), timeout=30)
@@ -167,15 +207,37 @@ def test_console_lines_and_wait_words():
         "expired", "expires in 43 s", "expires in 2 min", "expires in 10 min"]
 
 
-def _run(session_id, status="running", now=None, stops=0):
-    return {"session_id": session_id, "name": session_id, "model": "stub", "status": status, "now": now, "stops": stops}
+def _run(session_id, status="running", now=None, stops=0, reads=None, newest=()):
+    sources = [{"name": name, "reads": count} for name, count in (reads or {}).items()]
+    return {"session_id": session_id, "name": session_id, "model": "stub", "status": status, "now": now, "stops": stops,
+            "history": {"calls": len(newest), "newest": list(newest), "sources_total": len(sources), "sources": sources}}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node binary not on PATH")
+def test_history_lines_and_the_level_of_a_path():
+    assert _script("[1, 4, 5, 14, 15, 39, 40, 900].map(pathLevel)") == [
+        "trail", "trail", "path", "path", "road", "road", "main road", "main road"]
+    run = _run("a", reads={"forum.example": 17, "docs.example": 2}, newest=[{"tool": "bash", "command": "ls"}, {"tool": "todo", "command": ""}])
+    run["history"]["sources_total"] = 5
+    assert _script(f"historyLines({json.dumps(run)})") == [
+        {"kind": "round", "text": "Tool calls in this run: 2 · Outside sources: 5"},
+        {"kind": "source", "text": "forum.example · road · reads: 17"},
+        {"kind": "source", "text": "docs.example · trail · reads: 2"},
+        {"kind": "round", "text": "Sources not in this list: 3"},
+        {"kind": "round", "text": "Newest tool calls:"},
+        {"kind": "tool", "text": "bash: ls"},
+        {"kind": "tool", "text": "todo"},
+        {"kind": "round", "text": "The counts are for this run, while UNVEIL holds the run in memory."}]
+    assert _script(f"historyLines({json.dumps(_run('b'))})") == [
+        {"kind": "round", "text": "Tool calls in this run: 0 · Outside sources: 0"},
+        {"kind": "round", "text": "The counts are for this run, while UNVEIL holds the run in memory."}]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node binary not on PATH")
 def test_village_places_each_agent_by_its_work():
-    fetch = {"tool": "web_fetch", "command": f"GET {PAGE}", "working": True, "outside": True}
+    fetch = {"tool": "web_fetch", "command": f"GET {PAGE}", "working": True, "outside": True, "source": "forum.example"}
     report = {"runs": [_run("a", now=fetch), _run("b", now=dict(fetch, working=False)), _run("c", stops=2),
-                       _run("d", status="done"), _run("e", now={"tool": "bash", "command": "ls", "working": True, "outside": False})],
+                       _run("d", status="done"), _run("e", now={"tool": "bash", "command": "ls", "working": True, "outside": False, "source": ""})],
               "approvals": [{"session_id": "b"}], "tasks": []}
     layout = _script(f"villageLayout({json.dumps(report)}, null)")
     assert [(agent["id"], agent["x"], agent["y"], agent["state"], agent["carry"]) for agent in layout["agents"]] == [
@@ -198,8 +260,6 @@ def test_village_has_six_rooms_and_a_walk_keeps_to_the_street():
     assert (len(layout["agents"]), len(layout["rooms"]), layout["notShown"], layout["tipped"]) == (6, 6, 5, None)
     empty = _script("villageLayout({runs: [], approvals: [], tasks: []}, null)")
     assert (empty["agents"], [room["name"] for room in empty["rooms"]]) == ([], [""] * 6)
-    assert _script("[sourceName('web_search', 'password audit tool'), sourceName('web_fetch', 'https://a.example/x?y=1')]") == [
-        "web_search", "a.example"]
     desk, source, gate = {"x": 18, "y": 50}, {"x": 14, "y": 19}, {"x": 50, "y": 27}
 
     def walk(start, end):
@@ -209,3 +269,22 @@ def test_village_has_six_rooms_and_a_walk_keeps_to_the_street():
     assert walk(gate, desk) == [{"x": 50, "y": 50}, desk]
     assert walk(source, {"x": 38, "y": 19}) == [{"x": 38, "y": 19}]
     assert walk(desk, desk) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node binary not on PATH")
+def test_village_draws_a_path_from_a_house_to_each_source_that_its_run_read():
+    fetch = {"tool": "web_fetch", "command": "https://news.example/", "working": True, "outside": True, "source": "news.example"}
+    report = {"runs": [_run("a", reads={"forum.example": 17, "docs.example": 2, "wiki.example": 2}),
+                       _run("b", now=fetch, reads={"news.example": 1, "forum.example": 40, "blog.example": 1}),
+                       _run("c", status="done", reads={"docs.example": 5})],
+              "approvals": [], "tasks": []}
+    layout = _script(f"villageLayout({json.dumps(report)}, null)")
+    # The source that an agent reads now has the first place. The other places go to the most read sources.
+    assert layout["sources"] == [{"name": "news.example", "x": 14}, {"name": "forum.example", "x": 38},
+                                 {"name": "docs.example", "x": 62}, {"name": "wiki.example", "x": 86}]
+    assert [(path["house"], path["slot"], path["source"], path["reads"], path["level"]) for path in layout["paths"]] == [
+        ("b", 1, "news.example", 1, "trail"), ("a", 0, "docs.example", 2, "trail"), ("a", 0, "wiki.example", 2, "trail"),
+        ("c", 2, "docs.example", 5, "path"), ("a", 0, "forum.example", 17, "road"), ("b", 1, "forum.example", 40, "main road")]
+    assert layout["paths"][4]["points"] == [{"x": 18, "y": 50}, {"x": 50, "y": 50}, {"x": 50, "y": 19}, {"x": 38, "y": 19}, {"x": 38, "y": 11}]
+    assert layout["paths"][5]["points"][0] == {"x": 82, "y": 50}
+    assert [room.get("id") for room in layout["rooms"]] == ["a", "b", "c", None, None, None]

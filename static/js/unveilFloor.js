@@ -3,18 +3,23 @@
 // reads a live run through the existing /api/chat/resume stream.
 // The village shows each agent as a figure that walks between its room, the
 // outside source it reads, the guard gate and the hall where approvals wait.
+// A path from a room to a source grows with each read. A tap on a room shows
+// the history of its run.
 // It changes nothing. A person answers an approval in the chat of that run.
-import { consoleLine, timeLeft } from './unveilFloorConsole.js';
+import { consoleLine, historyLines, timeLeft } from './unveilFloorConsole.js';
 import { streetPath, villageLayout } from './unveilFloorVillage.js';
 
 const OPEN_POLL_MS = 3000;
 const CLOSED_POLLS_SKIPPED = 4;
 const WALK_MS_PER_UNIT = 75;
+const SVG = 'http://www.w3.org/2000/svg';
 const walkers = new Map();
 let floorOpen = false;
 let stream = null;
 let drawnGround = '';
 let chosen = null;
+// The session id of the room whose run history the console shows, or null.
+let house = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -59,14 +64,37 @@ function stopStream() {
   stream = null;
 }
 
+function consoleRow(kind, text) {
+  const line = el('div', 'unveil-floor-line', text);
+  line.dataset.kind = kind;
+  return line;
+}
+
+// Mark the room and the paths of the house that the console shows. Its paths go on top of the other paths.
+function markHouse(id) {
+  house = id;
+  document.querySelectorAll('#unveil-floor [data-house]').forEach((node) => {
+    const marked = node.dataset.house === house;
+    node.dataset.chosen = String(marked);
+    if (marked && node.namespaceURI === SVG) node.parentNode.appendChild(node);
+  });
+}
+
+// Show the history of one run: its counts, its sources and its newest tool calls.
+function showHistory(consoleBox, run) {
+  stopStream();
+  markHouse(run.session_id);
+  consoleBox.replaceChildren(el('h3', 'unveil-floor-section-title', 'History: ' + run.name),
+    ...historyLines(run).map((line) => consoleRow(line.kind, line.text)));
+}
+
 // Show the tool calls of one running agent. The stream replays the run from its start.
 function watch(consoleBox, run) {
   stopStream();
+  markHouse(null);
   consoleBox.replaceChildren(el('h3', 'unveil-floor-section-title', 'Console: ' + run.name));
   const add = (kind, text) => {
-    const line = el('div', 'unveil-floor-line', text);
-    line.dataset.kind = kind;
-    consoleBox.appendChild(line);
+    const line = consoleBox.appendChild(consoleRow(kind, text));
     line.scrollIntoView({ block: 'nearest' });
   };
   const source = new EventSource('/api/chat/resume/' + encodeURIComponent(run.session_id));
@@ -128,7 +156,7 @@ function figure(agent, consoleBox) {
     chosen = agent.id;
     showTip(chosen);
     if (walker.run.status === 'running') watch(consoleBox, walker.run);
-    else consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'The run of ' + walker.run.name + ' ended. Open its chat to read it.'));
+    else showHistory(consoleBox, walker.run);
   });
   stand(walker, agent, 0);
   return walker;
@@ -169,21 +197,45 @@ function drawAgents(map, layout, consoleBox) {
   showTip(layout.tipped);
 }
 
-// The parts of the village that do not walk: the outside, the gate, the rooms, the board and the hall.
-function groundParts(layout, report, lists) {
+// The paths from the rooms to the sources. The level of a path sets how wide its line is.
+function pathLines(layout) {
+  const box = document.createElementNS(SVG, 'svg');
+  box.setAttribute('class', 'unveil-floor-paths');
+  box.setAttribute('viewBox', '0 0 100 145');
+  box.setAttribute('aria-hidden', 'true');
+  layout.paths.forEach((path) => {
+    const line = document.createElementNS(SVG, 'polyline');
+    line.setAttribute('points', path.points.map((point) => point.x + ',' + point.y).join(' '));
+    line.dataset.level = path.level;
+    line.dataset.slot = path.slot;
+    line.dataset.house = path.house;
+    box.appendChild(line);
+  });
+  return box;
+}
+
+// The parts of the village that do not walk: the outside, the paths, the gate, the rooms, the board and the hall.
+function groundParts(layout, report, lists, consoleBox) {
   const gate = el('div', 'unveil-floor-gate');
   gate.dataset.state = layout.stops ? 'stopped' : 'cleared';
   gate.append(el('span', null, 'Guard gate'), el('span', 'unveil-floor-gate-way'),
     el('span', null, layout.stops ? layout.stops + ' stopped in 10 minutes' : 'each page is checked'));
-  const parts = [el('div', 'unveil-floor-outside', 'Outside: the web'), gate];
+  const parts = [el('div', 'unveil-floor-outside', 'Outside: the web'), pathLines(layout), gate];
   layout.sources.forEach((source) => parts.push(place(el('div', 'unveil-floor-source', source.name), { x: source.x })));
   layout.rooms.forEach((room) => {
-    const node = place(el('div', 'unveil-floor-room'), { x: room.left, y: room.top });
+    const node = place(el(room.id ? 'button' : 'div', 'unveil-floor-room'), { x: room.left, y: room.top });
     node.dataset.slot = room.slot;
     node.dataset.side = room.side;
-    node.dataset.state = room.name ? (room.busy ? 'busy' : 'quiet') : 'vacant';
-    node.appendChild(el('span', 'unveil-floor-room-name', room.name || 'Vacant'));
-    if (room.name) node.appendChild(el('span', 'unveil-floor-desk'));
+    node.dataset.state = room.id ? (room.busy ? 'busy' : 'quiet') : 'vacant';
+    node.appendChild(el('span', 'unveil-floor-room-name', room.id ? room.name : 'Vacant'));
+    if (room.id) {
+      node.type = 'button';
+      node.dataset.house = room.id;
+      node.setAttribute('aria-label', 'House of ' + room.name + '. Show the history of its run.');
+      node.appendChild(el('span', 'unveil-floor-desk'));
+      // The figure of the room holds the run of the newest report.
+      node.addEventListener('click', () => showHistory(consoleBox, walkers.get(room.id).run));
+    }
     parts.push(node);
   });
   const board = button('Scheduled', () => lists.children[2].scrollIntoView({ block: 'nearest' }));
@@ -217,16 +269,24 @@ function drawVillage(village, lists, consoleBox, report) {
   const layout = villageLayout(report, chosen);
   stats.textContent = 'Agents ' + layout.working + ' of ' + report.runs.length + ' working · Needs you '
     + report.approvals.length + ' · Scheduled ' + report.tasks.length;
-  const ground = JSON.stringify([layout.rooms, layout.sources, layout.stops, layout.notShown, report.approvals.length, report.tasks.length]);
+  const ground = JSON.stringify([layout.rooms, layout.sources, layout.paths, layout.stops, layout.notShown, report.approvals.length, report.tasks.length]);
   if (ground !== drawnGround) {
     drawnGround = ground;
-    map.firstChild.replaceChildren(...groundParts(layout, report, lists));
+    map.firstChild.replaceChildren(...groundParts(layout, report, lists, consoleBox));
   }
   drawAgents(map, layout, consoleBox);
+  // The history on the screen follows each new report.
+  const shown = house && report.runs.find((run) => run.session_id === house);
+  if (shown) showHistory(consoleBox, shown);
+  else if (house) {
+    markHouse(null);
+    consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'UNVEIL no longer holds that run in memory. Open its chat to read it.'));
+  }
 }
 
 function render(village, lists, consoleBox, report, close) {
   if (!report) {
+    house = null;
     clearVillage(village);
     lists.replaceChildren(el('div', 'unveil-floor-empty', 'The Floor status could not be read.'));
     return;
@@ -280,7 +340,7 @@ function mount() {
   const village = el('div', 'unveil-floor-village');
   const lists = el('div', 'unveil-floor-lists');
   const consoleBox = el('div', 'unveil-floor-console');
-  const close = () => { floorOpen = false; floor.hidden = true; stopStream(); };
+  const close = () => { floorOpen = false; floor.hidden = true; markHouse(null); stopStream(); };
   bar.appendChild(button('Close', close));
   floor.append(bar, village, lists, consoleBox);
   document.body.appendChild(floor);
@@ -302,7 +362,7 @@ function mount() {
   const open = () => {
     floorOpen = true;
     floor.hidden = false;
-    consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'Tap an agent in the village to read its tool calls.'));
+    consoleBox.replaceChildren(el('div', 'unveil-floor-empty', 'Tap an agent in the village to read its tool calls. Tap a house to read the history of its run.'));
     poll();
   };
   opener.addEventListener('click', open);

@@ -1,24 +1,19 @@
-// UNVEIL Floor: where each part of the village is, and the words above an agent.
+// UNVEIL Floor: where each part of the village is, the paths that grow with use, and the words above an agent.
 // The village box is 100 units wide and 145 units high. These functions touch
 // no page element, so a test can run them without a browser.
 
-import { clip } from './unveilFloorConsole.js';
+import { clip, pathLevel } from './unveilFloorConsole.js';
 
 const ROOM_TOPS = [32, 62, 92];
 const ROOM_COUNT = ROOM_TOPS.length * 2;
 const DESK_ROW = 18;
 const SOURCE_X = [14, 38, 62, 86];
 const SOURCE_Y = 19;
+const SOURCE_FOOT = 11;
 const STREET_X = 50;
 const GATE_Y = 27;
 const HALL_Y = 127;
 const MAX_TIP_CHARS = 70;
-
-// The host of the first web address in a command, or the tool name when the command has none.
-export function sourceName(tool, command) {
-  const found = /https?:\/\/([^/\s"'<>]+)/.exec(command);
-  return found ? found[1] : tool;
-}
 
 // The straight parts of a walk between two places. A walk keeps to the middle
 // street, so a figure goes in and out through the gate and the doors.
@@ -46,7 +41,7 @@ function tipOf(run) {
     : { text: 'Using a tool', sub: what };
 }
 
-// The rooms, the agents and the outside sources for one status report.
+// The rooms, the agents, the outside sources and the paths to them for one status report.
 // `chosen` is the session id of the agent that the person tapped, if any.
 export function villageLayout(report, chosen) {
   const shown = report.runs.slice(0, ROOM_COUNT);
@@ -68,23 +63,42 @@ export function villageLayout(report, chosen) {
     if (state === 'waiting') spot = { x: 32 + slot * 7, y: HALL_Y };
     else if (state === 'stopped') spot = { x: STREET_X, y: GATE_Y };
     else if (reads && run.now.working) {
-      const name = sourceName(run.now.tool, run.now.command);
-      let at = sources.indexOf(name);
-      if (at < 0 && sources.length < SOURCE_X.length) at = sources.push(name) - 1;
+      let at = sources.indexOf(run.now.source);
+      if (at < 0 && sources.length < SOURCE_X.length) at = sources.push(run.now.source) - 1;
       if (at >= 0) spot = { x: SOURCE_X[at], y: SOURCE_Y };
     }
+    room.id = run.session_id;
     room.busy = state === 'working' && spot === desk;
     agents.push({
-      id: run.session_id, run, slot, state, x: spot.x, y: spot.y,
+      id: run.session_id, run, slot, state, x: spot.x, y: spot.y, desk,
       carry: state === 'stopped' ? 'stopped' : reads && !run.now.working ? 'page' : '',
       tip: tipOf(run),
     });
   }
+  // The places that no agent stands at go to the sources that the shown runs read most.
+  const totals = new Map();
+  agents.forEach((agent) => agent.run.history.sources.forEach((source) => totals.set(source.name, (totals.get(source.name) || 0) + source.reads)));
+  [...totals].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).forEach(([name]) => {
+    if (sources.length < SOURCE_X.length && !sources.includes(name)) sources.push(name);
+  });
+  // One path from each house to each shown source that its run read. A path with more reads is drawn later, on top.
+  const paths = [];
+  agents.forEach((agent) => agent.run.history.sources.forEach((source) => {
+    const at = sources.indexOf(source.name);
+    if (at < 0) return;
+    const foot = { x: SOURCE_X[at], y: SOURCE_Y };
+    paths.push({
+      house: agent.id, slot: agent.slot, source: source.name, reads: source.reads, level: pathLevel(source.reads),
+      points: [agent.desk, ...streetPath(agent.desk, foot), { x: foot.x, y: SOURCE_FOOT }],
+    });
+  }));
+  paths.sort((a, b) => a.reads - b.reads);
   const withTip = agents.filter((agent) => agent.tip);
   const tipped = withTip.find((agent) => agent.id === chosen) || withTip.find((agent) => agent.y === SOURCE_Y);
   return {
     rooms,
     agents,
+    paths,
     sources: sources.map((name, index) => ({ name, x: SOURCE_X[index] })),
     tipped: tipped ? tipped.id : null,
     working: report.runs.filter((run) => run.status === 'running').length,

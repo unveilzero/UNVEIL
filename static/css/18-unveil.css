@@ -115,6 +115,7 @@
 .unveil-floor-line[data-kind="done"] { border-left-color: var(--color-success); }
 .unveil-floor-line[data-kind="failed"] { border-left-color: var(--color-error); color: var(--color-error); }
 .unveil-floor-line[data-kind="round"] { color: var(--color-muted); }
+.unveil-floor-line[data-kind="source"] { border-left-color: var(--color-accent); }
 
 /* Floor village: one box that is 100 units wide and 145 units high. A part gets its place from --x and --y. */
 .unveil-floor-village:not(:empty) { flex: 3 1 330px; min-width: 0; max-width: 640px; }
@@ -143,6 +144,16 @@
   padding: 0 .6cqw; overflow: hidden; overflow-wrap: anywhere; text-align: center;
   color: var(--color-accent); background: var(--panel); border: 2px solid currentColor; border-radius: 1cqw;
 }
+/* A path from a room to a source. Its level sets the line: trail, path, road, main road. */
+.unveil-floor-paths { left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.unveil-floor-paths polyline {
+  fill: none; stroke: color-mix(in srgb, var(--color-accent) 55%, var(--panel)); stroke-width: .35; stroke-dasharray: .9 1.1;
+  stroke-linejoin: round; stroke-linecap: round;
+}
+.unveil-floor-paths [data-level="path"] { stroke-width: .7; stroke-dasharray: none; }
+.unveil-floor-paths [data-level="road"] { stroke-width: 1.2; stroke-dasharray: none; }
+.unveil-floor-paths [data-level="main road"] { stroke-width: 1.9; stroke-dasharray: none; }
+.unveil-floor-paths [data-chosen="true"] { stroke: var(--tone); }
 .unveil-floor-gate { left: 0; top: 21.5cqw; width: 100cqw; height: 5cqw; display: flex; font-weight: 600; color: var(--color-success); }
 .unveil-floor-gate[data-state="stopped"] { color: var(--color-error); }
 .unveil-floor-gate > span {
@@ -165,6 +176,9 @@
   background-color: color-mix(in srgb, var(--tone) 12%, var(--panel));
   background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--fg) 4%, transparent) 0 2px, transparent 2px 7px);
 }
+button.unveil-floor-room { appearance: none; padding: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.unveil-floor-room:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.unveil-floor-room[data-chosen="true"] { box-shadow: 0 0 0 2px var(--color-accent); }
 .unveil-floor-map .unveil-floor-room[data-state="vacant"] { --tone: var(--border); border-style: dashed; background: none; }
 .unveil-floor-room::before { content: ""; position: absolute; top: 9cqw; width: 3px; height: 12.5cqw; background: var(--panel); }
 .unveil-floor-room::after { content: ""; position: absolute; top: 18cqw; width: 19cqw; border-top: 2px dashed var(--border); }

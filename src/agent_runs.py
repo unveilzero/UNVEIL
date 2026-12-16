@@ -102,6 +102,12 @@ def get_status(session_id: str) -> Optional[str]:
     return r.status if r else None
 
 
+def get_events(session_id: str) -> tuple:
+    """The events so far of the run registered for a session, running or finished."""
+    r = _RUNS.get(session_id)
+    return tuple(r.buffer) if r else ()
+
+
 def get_run_id(session_id: str) -> Optional[str]:
     """Return the opaque identity of the current detached run, if present."""
     r = _RUNS.get(session_id)
