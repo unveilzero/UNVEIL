@@ -1,9 +1,14 @@
-"""The exit proxy: listed host names on port 443 only, and a record of each connection."""
+"""The exit proxy: listed host names on port 443 only, and a record of each connection.
+The relay: the loopback end of the proxy inside the private space of a command."""
 
 import asyncio
 import json
 import shutil
+import socket
+import subprocess
+import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -11,6 +16,7 @@ import pytest
 from src.command_room import exit_proxy
 
 PUBLIC = "93.184.216.34"
+RELAY = Path(exit_proxy.__file__).with_name("exit_relay.py")
 
 
 @pytest.fixture
@@ -191,3 +197,54 @@ async def test_a_request_that_is_too_long_is_refused(box, monkeypatch):
         status, _reader, _writer = await proxy.ask(
             b"CONNECT files.example.org:443 HTTP/1.1\r\nX: " + b"a" * 20000 + b"\r\n\r\n")
         assert "403" in status and "not a CONNECT request" in status
+
+
+# ── The relay ───────────────────────────────────────────────────────────────
+def _run_relay(box, answer, command):
+    """Run one command behind the relay. A stand-in proxy sends ``answer`` and then echoes."""
+    def serve():
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(answer)
+            while data := connection.recv(65536):
+                connection.sendall(b"echo:" + data)
+
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(box / "proxy.sock"))
+        listener.listen()
+        threading.Thread(target=serve, daemon=True).start()
+        return subprocess.run([sys.executable, "-I", str(RELAY), str(box / "proxy.sock"), "--", "/bin/bash", "-c", command],
+                              capture_output=True, timeout=30)
+
+
+_TALK = ("exec 3<>/dev/tcp/127.0.0.1/${https_proxy##*:}; printf 'CONNECT files.example.org:443 HTTP/1.1\\r\\n\\r\\n' >&3;"
+         " read -r status <&3; read -r blank <&3; echo \"${status%$'\\r'}\"; ")
+
+
+def test_the_relay_carries_a_tunnel_both_ways_and_keeps_the_exit_code(box):
+    done = _run_relay(box, b"HTTP/1.1 200 Connection established\r\n\r\n",
+                      _TALK + "printf 'ping\\n' >&3; read -r back <&3; echo \"$back\"; [ \"$HTTPS_PROXY\" = \"$https_proxy\" ]; exit 9")
+    assert done.stdout == b"HTTP/1.1 200 Connection established\necho:ping\n"
+    assert done.returncode == 9 and done.stderr == b""
+
+
+def test_the_relay_copies_a_refusal_to_the_error_output(box):
+    done = _run_relay(box, b"HTTP/1.1 403 exit proxy: host files.example.org is not on the host list\r\n\r\n", _TALK)
+    assert done.stdout == b"HTTP/1.1 403 exit proxy: host files.example.org is not on the host list\n"
+    assert done.stderr == b"exit proxy: host files.example.org is not on the host list\n"
+
+
+def test_the_relay_says_when_the_proxy_does_not_answer(box):
+    done = subprocess.run([sys.executable, "-I", str(RELAY), str(box / "missing.sock"), "--", "/bin/bash", "-c", _TALK],
+                          capture_output=True, timeout=30)
+    assert done.stdout == b"HTTP/1.1 502 exit proxy: the proxy did not answer\n"
+    assert done.stderr == b"exit proxy: the proxy did not answer\n"
+
+
+def test_the_relay_needs_a_socket_and_a_command(box):
+    done = subprocess.run([sys.executable, "-I", str(RELAY), str(box / "proxy.sock")], capture_output=True, timeout=30)
+    assert done.returncode == 125 and b"usage" in done.stderr
+    missing = subprocess.run([sys.executable, "-I", str(RELAY), str(box / "proxy.sock"), "--", "/no/such/program"],
+                             capture_output=True, timeout=30)
+    assert missing.returncode == 127 and b"did not start" in missing.stderr

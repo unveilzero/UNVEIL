@@ -2,10 +2,13 @@
 
 import asyncio
 import importlib.util
+import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -16,6 +19,7 @@ from src.command_room import client as room_client
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "src" / "command_room" / "server.py"
+PROXY = ROOT / "src" / "command_room" / "exit_proxy.py"
 CLIENT = ROOT / "src" / "command_room" / "client.py"
 TOKEN = "t" * 40
 
@@ -59,9 +63,16 @@ def test_requests_are_validated_before_anything_runs(tmp_path, monkeypatch):
         {"env": "PATH=/usr/bin"},
         {"network": "inherit"},
         {"network": "none"},
+        {"network": "exit"},
+        {"exit": False},
+        {"exit": "true"},
+        {"exit": 1},
     ):
         with pytest.raises(ValueError):
             server.build_command({**good, **change})
+    # No proxy socket was given to this room, so it has no exit to give.
+    with pytest.raises(ValueError, match="no exit"):
+        server.build_command({**good, "exit": True})
 
 
 def test_a_link_out_of_the_workspaces_is_refused(tmp_path, monkeypatch):
@@ -121,8 +132,7 @@ def _free_port():
         return sock.getsockname()[1]
 
 
-@pytest.fixture
-def room(tmp_path, monkeypatch):
+def _start_room(tmp_path, monkeypatch, **settings):
     if not containment._bwrap_available():
         pytest.skip("functional bubblewrap namespaces unavailable")
     roots = tmp_path / "workspaces"
@@ -132,7 +142,7 @@ def room(tmp_path, monkeypatch):
     port = _free_port()
     env = {"PATH": os.environ.get("PATH", ""), "UNVEIL_ROOM_TOKEN": TOKEN,
            "UNVEIL_ROOM_WORKSPACES": str(roots), "UNVEIL_ROOM_PORT": str(port),
-           "ROOM_HOST_SECRET": "must-not-reach-commands"}
+           "ROOM_HOST_SECRET": "must-not-reach-commands", **settings}
     proc = subprocess.Popen([sys.executable, "-I", str(SERVER)], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     url = f"127.0.0.1:{port}"
@@ -147,17 +157,50 @@ def room(tmp_path, monkeypatch):
     monkeypatch.setenv("UNVEIL_ROOM_TOKEN", TOKEN)
     monkeypatch.setitem(containment._room_state, "checked", 0.0)
     monkeypatch.setattr(containment, "_store_path", lambda: tmp_path / "grants.json")
+    return roots, proc
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    roots, proc = _start_room(tmp_path, monkeypatch)
     yield roots
     proc.kill()
     proc.wait(timeout=5)
 
 
-def _relay(room, command, *, token=TOKEN, workspace=None, timeout=20, stdin=b""):
+@pytest.fixture
+def exit_room(tmp_path, monkeypatch):
+    """A room next to a real exit proxy. The host list holds one name."""
+    # A socket path has a short length limit, so the folder is not the pytest one.
+    box = Path(tempfile.mkdtemp(prefix="exit"))
+    (box / "hosts.txt").write_text("files.example.org\n")
+    proxy = subprocess.Popen(
+        [sys.executable, "-I", str(PROXY)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env={"UNVEIL_EXIT_SOCKET": str(box / "proxy.sock"), "UNVEIL_EXIT_HOSTS": str(box / "hosts.txt"),
+             "UNVEIL_EXIT_RECORDS": str(box / "records.jsonl")})
+    try:
+        for _ in range(50):
+            if (box / "proxy.sock").exists():
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("the proxy did not start")
+        roots, proc = _start_room(tmp_path, monkeypatch, UNVEIL_ROOM_EXIT_SOCKET=str(box / "proxy.sock"))
+        yield roots, box
+        proc.kill()
+        proc.wait(timeout=5)
+    finally:
+        proxy.kill()
+        proxy.wait(timeout=5)
+        shutil.rmtree(box, ignore_errors=True)
+
+
+def _relay(room, command, *, token=TOKEN, workspace=None, timeout=20, stdin=b"", exit=False):
     env = {"PATH": os.environ.get("PATH", ""), "UNVEIL_ROOM_URL": os.environ["UNVEIL_ROOM_URL"],
            "UNVEIL_ROOM_TOKEN": token, "APP_SECRET": "must-not-reach-commands"}
     return subprocess.run(
         [sys.executable, "-I", str(CLIENT), "--workspace", str(workspace or room / "mine"),
-         "--timeout", str(timeout), "--", "/bin/bash", "-c", command],
+         "--timeout", str(timeout), *(["--exit"] if exit else []), "--", "/bin/bash", "-c", command],
         env=env, input=stdin, capture_output=True, timeout=60)
 
 
@@ -183,6 +226,76 @@ def test_a_command_has_no_network(room):
 def test_the_relay_takes_no_network_argument():
     with pytest.raises(SystemExit, match="unexpected argument '--network'"):
         room_client._parse(["--workspace", "/workspace", "--network", "inherit", "--", "true"])
+
+
+def _ask_proxy(target: str) -> str:
+    """A shell line that sends one CONNECT request to the proxy setting and prints the answer."""
+    return ("exec 3<>/dev/tcp/127.0.0.1/${https_proxy##*:};"
+            f" printf 'CONNECT %s HTTP/1.1\\r\\n\\r\\n' {target} >&3; head -1 <&3 | tr -d '\\r'")
+
+
+def test_a_room_with_no_proxy_has_no_exit(room):
+    assert room_client.ping(os.environ["UNVEIL_ROOM_URL"], TOKEN)["exit"] is False
+    refused = _relay(room, "echo ran > proof.txt", exit=True)
+    assert refused.returncode == 125 and b"this room has no exit; command not executed" in refused.stderr
+    assert not (room / "mine" / "proof.txt").exists()
+
+
+def test_a_command_with_no_exit_gets_no_socket_and_no_relay(exit_room):
+    room, _box = exit_room
+    assert room_client.ping(os.environ["UNVEIL_ROOM_URL"], TOKEN)["exit"] is True
+    done = _relay(room, "ls /run 2>/dev/null; echo proxy=${https_proxy:-none}${HTTPS_PROXY:-}; pgrep -c python || true")
+    assert done.stdout == b"proxy=none\n0\n"
+
+
+def test_a_command_with_the_exit_reaches_only_the_proxy(exit_room):
+    room, box = exit_room
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        ports = (listener.getsockname()[1], int(os.environ["UNVEIL_ROOM_URL"].rsplit(":", 1)[1]))
+        tries = "; ".join(f"(exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && echo reached-{port}" for port in ports)
+        done = _relay(room, f"{tries}; (exec 3<>/dev/tcp/192.0.2.1/443) 2>/dev/null && echo reached-outside; "
+                            + _ask_proxy("other.example.org:443"), exit=True)
+    assert done.stdout == b"HTTP/1.1 403 exit proxy: host other.example.org is not on the host list\n"
+    # The refusal is also in the error output of the command, and in the records of the proxy.
+    assert done.stderr == b"exit proxy: host other.example.org is not on the host list\n"
+    (record,) = [json.loads(line) for line in (box / "records.jsonl").read_text().splitlines()]
+    assert record["target"] == "other.example.org:443" and record["decision"] == "refused"
+
+
+def test_the_exit_keeps_the_exit_code_and_the_input_of_the_command(exit_room):
+    room, _box = exit_room
+    done = _relay(room, "cat; echo made > note.txt; exit 7", stdin=b"typed in\n", exit=True)
+    assert done.returncode == 7 and done.stdout == b"typed in\n" and done.stderr == b""
+    assert (room / "mine" / "note.txt").read_text() == "made\n"
+
+
+async def test_the_app_gets_the_exit_from_the_room_only(exit_room, monkeypatch):
+    room, _box = exit_room
+    spec = containment.agent_spec(str(room / "mine"), {"PATH": os.environ.get("PATH", "")}, 20,
+                                  network=containment.NETWORK_EXIT)
+    grant = containment.acquire(spec, owner="room-test")
+    assert grant.mechanism == containment.ROOM_MECHANISM and containment.NETWORK in grant.enforced
+    assert grant.to_dict()["network"] == "exit"
+    result = await containment.run(grant, _ask_proxy("files.example.org:8443"))
+    assert result.stdout.strip() == ("HTTP/1.1 403 exit proxy: port 8443 is not allowed for host "
+                                     "files.example.org; only port 443")
+    containment.release(grant, grace_s=0)
+    # With no room, the same spec has no mechanism that can give the exit.
+    monkeypatch.setattr(containment, "MECHANISMS", tuple(
+        item for item in containment.MECHANISMS if item.name != containment.ROOM_MECHANISM))
+    with pytest.raises(containment.ContainmentUnavailable) as caught:
+        containment.acquire(spec, owner="room-test")
+    assert caught.value.missing == frozenset({containment.NETWORK})
+
+
+async def test_a_room_with_no_proxy_does_not_give_the_exit(room):
+    spec = containment.agent_spec(str(room / "mine"), {}, 20, network=containment.NETWORK_EXIT)
+    assert containment.NETWORK not in containment._room_provides(spec)
+    with pytest.raises(containment.ContainmentUnavailable) as caught:
+        containment.acquire(spec, owner="room-test")
+    assert caught.value.missing == frozenset({containment.NETWORK})
 
 
 def test_output_exit_code_and_stdin_come_back(room):

@@ -6,6 +6,7 @@ Run as ``python -I server.py``. Settings come from the environment:
 ``UNVEIL_ROOM_WORKSPACES``  folders commands may use, separated by ``:``
 ``UNVEIL_ROOM_PORT``        listening port (default 7070)
 ``UNVEIL_ROOM_MAX_JOBS``    commands allowed at once (default 4)
+``UNVEIL_ROOM_EXIT_SOCKET`` socket file of the exit proxy (optional; none means no exit)
 """
 
 import asyncio
@@ -14,6 +15,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -31,6 +33,13 @@ ROOTS = tuple(
 )
 MAX_SECONDS = 3600
 WORKSPACE_MOUNT = "/workspace"
+# The exit: a command that asks for it gets the proxy socket and a relay to it,
+# in the same private space with no network. Nothing else is added.
+EXIT_SOCKET = os.environ.get("UNVEIL_ROOM_EXIT_SOCKET", "")
+EXIT_SOCKET_MOUNT = "/run/exit/proxy.sock"
+EXIT_RELAY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "exit_relay.py")
+EXIT_RELAY_MOUNT = "/run/exit/exit_relay.py"
+PYTHON = os.path.realpath(sys.executable)
 # Names a command may be given. The room's own environment is never passed on.
 SAFE_ENV = frozenset({
     "PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TERM", "COLUMNS", "LINES", "HOME", "TZ",
@@ -81,6 +90,15 @@ def _inside(path: str, parents) -> bool:
     return any(path == parent or path.startswith(parent + os.sep) for parent in parents)
 
 
+def exit_ready() -> bool:
+    """Whether this room can give a command the exit: the proxy socket is there
+    and the relay can start inside the private space."""
+    try:
+        return bool(EXIT_SOCKET) and stat.S_ISSOCK(os.stat(EXIT_SOCKET).st_mode) and _inside(PYTHON, ("/usr",))
+    except OSError:
+        return False
+
+
 def _dir_chain(path: str) -> list:
     args, current = [], ""
     for part in path.strip(os.sep).split(os.sep)[:-1]:
@@ -93,6 +111,8 @@ def build_command(request: dict) -> tuple:
     """Validate a request and return (argv, env, timeout). Raises ValueError."""
     if "network" in request:
         raise ValueError("network is not a request field; every command runs with no network")
+    if "exit" in request and request["exit"] is not True:
+        raise ValueError("exit must be true when it is given")
     workspace = request.get("workspace")
     if not isinstance(workspace, str) or not os.path.isabs(workspace):
         raise ValueError("workspace must be an absolute path")
@@ -126,6 +146,12 @@ def build_command(request: dict) -> tuple:
     args += ["--dir", WORKSPACE_MOUNT, "--bind", real, WORKSPACE_MOUNT]
     if real != WORKSPACE_MOUNT and not _inside(real, ("/usr", "/etc", "/tmp", "/dev", "/proc")):
         args += _dir_chain(real) + ["--dir", real, "--bind", real, real]
+    if "exit" in request:
+        if not exit_ready():
+            raise ValueError("this room has no exit")
+        args += ["--dir", "/run", "--dir", "/run/exit", "--ro-bind", EXIT_SOCKET, EXIT_SOCKET_MOUNT,
+                 "--ro-bind", EXIT_RELAY, EXIT_RELAY_MOUNT]
+        argv = [PYTHON, "-I", EXIT_RELAY_MOUNT, EXIT_SOCKET_MOUNT, "--", *argv]
     args += ["--chdir", WORKSPACE_MOUNT]
     return args + argv, env, timeout
 
@@ -186,7 +212,8 @@ async def handle(reader, writer) -> None:
             await _finish(writer, 126, "not authorised")
             return
         if request.get("ping"):
-            writer.write(wire.frame(wire.PONG, json.dumps({"room": _proc_mode, "workspaces": list(ROOTS)}).encode()))
+            writer.write(wire.frame(wire.PONG, json.dumps({
+                "room": _proc_mode, "workspaces": list(ROOTS), "exit": exit_ready()}).encode()))
             await writer.drain()
             return
         if not _proc_mode:

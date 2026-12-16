@@ -43,6 +43,9 @@ The shipped default is enforcing. Hosts without functional namespaces refuse
 native agent execution requiring filesystem, process-tree and network
 containment. Report-only remains an explicit internal diagnostic posture, never
 a tool or deployment setting. Every contained command runs with no network.
+The one other network value is the exit: the command still has no network of
+its own and reaches listed hosts through the exit proxy of the command room.
+Only the room can give it, so any other host refuses a command that asks.
 """
 
 from __future__ import annotations
@@ -104,6 +107,7 @@ DIMENSIONS = frozenset({
 DEFAULT_REQUIRED = frozenset({FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK})
 
 NETWORK_NONE = "none"
+NETWORK_EXIT = "exit"
 
 # A grant record is kept this long after release so a restart can tell a reaped
 # job from one it never saw, then pruned so the store cannot grow without bound.
@@ -379,7 +383,10 @@ def _room_provides(spec: ContainmentSpec) -> frozenset[str]:
     roots = [str(root) for root in answer.get("workspaces") or []]
     if not any(workspace == root or workspace.startswith(root + os.sep) for root in roots):
         return frozenset({WALL_CLOCK})
-    return frozenset({FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK})
+    provided = {FILESYSTEM, PROCESS_TREE, WALL_CLOCK}
+    if spec.network == NETWORK_NONE or answer.get("exit") is True:
+        provided.add(NETWORK)
+    return frozenset(provided)
 
 
 def _spawn_env(grant: ContainmentGrant) -> dict[str, str]:
@@ -453,9 +460,14 @@ def _rlimit_dimensions(spec: ContainmentSpec) -> set[str]:
 def _bwrap_provides(spec: ContainmentSpec) -> frozenset[str]:
     # bwrap gives the private root and the workspace bind (filesystem), a new
     # PID namespace plus --die-with-parent (process_tree), and --unshare-net
-    # (network). The wall clock and the resource limits are ours either way,
-    # applied to the bwrap process itself so its descendants inherit them.
-    return frozenset({FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK} | _rlimit_dimensions(spec))
+    # (network). bwrap has no exit, so a spec that asks for the exit does not
+    # get the network dimension here. The wall clock and the resource limits
+    # are ours either way, applied to the bwrap process itself so its
+    # descendants inherit them.
+    provided = {FILESYSTEM, PROCESS_TREE, WALL_CLOCK} | _rlimit_dimensions(spec)
+    if spec.network == NETWORK_NONE:
+        provided.add(NETWORK)
+    return frozenset(provided)
 
 
 def _posix_group_provides(spec: ContainmentSpec) -> frozenset[str]:
@@ -623,8 +635,8 @@ def _validate_spec(spec: ContainmentSpec) -> ContainmentSpec:
             f"containment: required {sorted(contradictory)} but the spec does not "
             "request it (set max_memory_bytes or max_processes)"
         )
-    if spec.network != NETWORK_NONE:
-        raise ValueError(f"containment: network must be 'none', got {spec.network!r}")
+    if spec.network not in (NETWORK_NONE, NETWORK_EXIT):
+        raise ValueError(f"containment: network must be 'none' or 'exit', got {spec.network!r}")
     if not isinstance(spec.wall_clock_s, int) or isinstance(spec.wall_clock_s, bool):
         raise ValueError("containment: wall_clock_s must be an int")
     if spec.wall_clock_s <= 0:
@@ -1006,6 +1018,8 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
     if grant.mechanism == ROOM_MECHANISM:
         relay = [sys.executable or "python3", "-I", _ROOM_CLIENT,
                  "--workspace", spec.workspace, "--timeout", str(int(spec.wall_clock_s))]
+        if spec.network == NETWORK_EXIT:
+            relay.append("--exit")
         for path in spec.readonly_extra:
             relay += ["--readonly", path]
         return relay + ["--", *parts]
