@@ -61,6 +61,39 @@ jobs:
                   if isinstance(measured, dict) and name in measured)
               print(name, counts.most_common(12))
           PY
+      # The colour set of the app differs from the one in the older history of the repo.
+      # This step captures again with the older colour set and prints what still differs from the baseline.
+      - name: Compare again with the older colour set
+        run: |
+          python - <<'PY'
+          import json, re, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import css_snapshot
+          older = {"--bg": "#282c34", "--fg": "#9cdef2", "--panel": "#111", "--border": "#355a66",
+                   "--red": "#e06c75", "--green": "#50fa7b", "--color-error": "#ff4444",
+                   "--color-success": "#4caf50", "--color-accent": "#00aaff"}
+          for name in ("static/css/00-tokens.css", "static/login.html"):
+              path = Path(name)
+              text = path.read_text(encoding="utf-8")
+              start = text.index(":root")
+              end = text.index("}", start)
+              block, changed = text[start:end], 0
+              for token, value in older.items():
+                  block, count = re.subn(r"(%s:\s*)#[0-9a-fA-F]+" % re.escape(token), r"\g<1>" + value, block, count=1)
+                  changed += count
+              path.write_text(text[:start] + block + text[end:], encoding="utf-8")
+              print(name, "colour values set back:", changed)
+          origin, shutdown = css_snapshot.serve_repository()
+          try:
+              captured = css_snapshot.capture(origin)
+          finally:
+              shutdown()
+          drift = css_snapshot.compare(css_snapshot.load_baseline(), css_snapshot.summarize(captured["snapshot"]))
+          print("OLDER-COLOURS-START")
+          print(json.dumps(drift, sort_keys=True))
+          print("OLDER-COLOURS-END")
+          PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: style-values
