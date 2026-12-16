@@ -363,10 +363,10 @@ def require_launch(tool, *, cwd, content=None):
     return bound.launch
 
 
-def _holds_exact_claim(bound, authority):
+def _claimed_for(bound):
     """Whether a person approved this exact bound operation and the approval was claimed for it."""
     approval = bound.exact_approval
-    return not (authority.inherited or approval is None or not approval._claimed
+    return not (approval is None or not approval._claimed
                 or approval.pending.process_operation is None
                 or approval.pending.process_operation.to_dict() != bound.to_dict())
 
@@ -377,7 +377,7 @@ def require_process_admission(bound):
     if authority is None or (authority.owner, authority.request_id, _thread(authority)) != (
             bound.owner, bound.request_id, bound.thread_id):
         raise ResourceIdentityError("Producer application authority changed")
-    if not authority.permits(bound.operation) and not _holds_exact_claim(bound, authority):
+    if not authority.permits(bound.operation) and (authority.inherited or not _claimed_for(bound)):
         raise ResourceIdentityError("Producer operation has no request admission or exact claim")
 
 
@@ -387,15 +387,19 @@ def require_exit_approval(bound):
     A command that asks for the network runs only with a launch scope that was
     sealed with the exit in its approval. A request grant for the tool is not
     enough for the exit.
+
+    The authority that is active inside a tool run is a narrowed copy of the
+    authority of the run, so its narrowed mark does not tell a child agent from
+    the run of the person. The approval store tells them apart: it seals no exit
+    for an approval that is made under a narrowed authority.
     """
-    from src.agent_runtime.authority import active_request_authority
     from src.tool_capabilities import is_network_ask
     asked = is_network_ask(bound.operation.tool, bound.operation.input)
     sealed = bound.launch.scope.network == "exit"
     if asked and not sealed:
         raise ResourceIdentityError(
             "This command asks for the network, but it has no approved exit. It was not executed.")
-    if sealed and not (asked and _holds_exact_claim(bound, active_request_authority())):
+    if sealed and not (asked and _claimed_for(bound)):
         raise ResourceIdentityError("The exit needs an exact approval of this command. It was not executed.")
 
 

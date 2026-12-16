@@ -435,9 +435,10 @@ class ToolApprovalStore:
                     if len(roots) == 1:
                         process_authority = replace(
                             request_authority, launch_scopes=(seal_launch_scope(backend, roots[0]),))
-                if is_network_ask(operation.tool, operation.input):
+                if is_network_ask(operation.tool, operation.input) and not request_authority.inherited:
                     # The exit is sealed into the launch scope of this one
                     # proposal. The request authority itself is not widened.
+                    # An approval under a narrowed authority gets no exit.
                     process_authority = replace(process_authority, launch_scopes=tuple(
                         replace(scope, network="exit") if scope.backend == backend else scope
                         for scope in process_authority.launch_scopes))

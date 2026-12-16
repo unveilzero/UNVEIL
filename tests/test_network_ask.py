@@ -7,7 +7,7 @@ import pytest
 
 from src import bg_jobs, containment, tool_capabilities, tool_execution
 from src.agent_runtime import process_resources as resources
-from src.agent_runtime.authority import OperationGrant, RequestAuthority
+from src.agent_runtime.authority import OperationGrant, RequestAuthority, bind_request_authority
 from src.tool_approvals import ToolApprovalStore
 from src.tool_capabilities import (
     NETWORK_ASK_REASON,
@@ -173,13 +173,36 @@ async def test_a_command_with_no_ask_gets_no_exit(exit_room, stores):
     assert result["containment"]["network"] == "none" and result["output"] == "proxy=none"
 
 
+async def test_an_approved_network_command_runs_with_the_exit_inside_a_bound_run(exit_room, stores):
+    # The app runs each tool inside the bound authority of its run, as here.
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "bash")
+    command = "#!net\n" + _ask_proxy("other.example.org:443")
+    _, exact = _approve(authority, "bash", command)
+    with bind_request_authority(authority):
+        _, result = await _dispatch(authority, "bash", command, exact)
+        assert result.get("exit_code") == 0, result
+        assert result["containment"]["network"] == "exit"
+        assert "403 exit proxy: host other.example.org is not on the host list" in result["output"]
+        _, replay = await _dispatch(authority, "bash", command, exact)
+    assert replay.get("blocked") is True
+
+
 async def test_a_child_agent_cannot_use_the_exit(exit_room, stores):
     room_roots, _box = exit_room
     child = replace(_authority(room_roots / "mine", "bash"), inherited=True)
-    _, exact = _approve(child, "bash", "#!net\necho ran > proof.txt")
-    _, result = await _dispatch(child, "bash", "#!net\necho ran > proof.txt", exact)
-    assert result.get("blocked") is True
-    assert not (room_roots / "mine" / "proof.txt").exists()
+    command = "#!net\necho ran > proof.txt"
+    for bound in (False, True):
+        pending, exact = _approve(child, "bash", command)
+        assert pending.process_operation.launch.scope.network == "none"
+        if bound:
+            with bind_request_authority(child):
+                _, result = await _dispatch(child, "bash", command, exact)
+        else:
+            _, result = await _dispatch(child, "bash", command, exact)
+        assert result.get("blocked") is True
+        assert "no approved exit" in result["error"]
+        assert not (room_roots / "mine" / "proof.txt").exists()
 
 
 async def test_a_host_with_no_exit_refuses_an_approved_network_command(tmp_path, stores, monkeypatch):
@@ -206,7 +229,6 @@ def test_the_exit_scope_needs_the_claimed_approval_of_that_command(tmp_path, sto
     authority = _authority(tmp_path, "bash")
     pending, exact = _approve(authority, "bash", ASK)
     bound = replace(pending.process_operation, exact_approval=exact)
-    from src.agent_runtime.authority import bind_request_authority
     with bind_request_authority(authority):
         # The approval was not claimed for a run.
         with pytest.raises(resources.ResourceIdentityError, match="exact approval"):
