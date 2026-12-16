@@ -3,12 +3,13 @@
 # agent commands run in.
 #   bash deploy/cloud/check-box.sh
 # It sends one harmless command the same way the app does and reports what
-# that command could see. Nothing is changed.
+# that command could see and reach. Then it reads the networks of the room
+# container. Nothing is changed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 compose=(docker compose --env-file deploy/cloud/.env -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml)
 
-"${compose[@]}" exec -T odysseus python - <<'PY'
+"${compose[@]}" exec -T odysseus python - <<'PY' || exit 1
 import os, subprocess, sys
 
 from src import containment
@@ -28,12 +29,14 @@ if not answer.get("room"):
     sys.exit(1)
 
 workspace = (answer.get("workspaces") or [""])[0]
+room_port = client.address(settings[0])[1]
 probe = (
     "echo files-at-top: $(ls / | tr '\\n' ' ');"
     "echo app-folder: $( [ -e /app/app.py ] && echo VISIBLE || echo hidden );"
     "echo database-and-keys: $( ls /app/data 2>/dev/null | grep -Eqv '^agent_workspace$' && echo VISIBLE || echo hidden );"
     "echo settings-in-environment: $(env | grep -Ec 'UNVEIL|ODYSSEUS|KEY|TOKEN|PASSWORD|SECRET');"
     "echo other-processes: $(ls /proc 2>/dev/null | grep -c '^[0-9]');"
+    f"echo network: $( bash -c 'exec 3<>/dev/tcp/127.0.0.1/{room_port}' 2>/dev/null && echo REACHABLE || echo none );"
 )
 env = {"PATH": os.environ.get("PATH", ""), "UNVEIL_ROOM_URL": settings[0], "UNVEIL_ROOM_TOKEN": settings[1]}
 done = subprocess.run(
@@ -47,8 +50,21 @@ if done.returncode != 0:
 
 print(done.stdout.strip())
 lines = done.stdout
-exposed = "VISIBLE" in lines or "settings-in-environment: 0" not in lines
-print("RESULT:", "PROBLEM, the room can see more than it should. Send this output." if exposed
-      else "the command room works. Commands run with no app files, no database, no keys and no settings.")
+exposed = "VISIBLE" in lines or "REACHABLE" in lines or "settings-in-environment: 0" not in lines
+print("RESULT:", "PROBLEM, the room can see or reach more than it should. Send this output." if exposed
+      else "the command room works. Commands run with no app files, no database, no keys, no settings and no network.")
 sys.exit(1 if exposed else 0)
 PY
+
+room_id="$("${compose[@]}" ps -q room)"
+if [ -z "$room_id" ]; then
+  echo "RESULT: PROBLEM, the room container was not found. Send this output."
+  exit 1
+fi
+for network in $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$room_id"); do
+  if [ "$(docker network inspect -f '{{.Internal}}' "$network")" != "true" ]; then
+    echo "RESULT: PROBLEM, the room container is on a network with a route out ($network). Send this output."
+    exit 1
+  fi
+done
+echo "RESULT: the room container is only on networks with no route out."
