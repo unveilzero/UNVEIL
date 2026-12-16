@@ -767,6 +767,10 @@ app.include_router(setup_session_routes(
     skills_manager=skills_manager,
 ))
 
+# Floor: read-only view of a person's own agent runs, scheduled tasks and waiting approvals
+from routes.floor_routes import setup_floor_routes
+app.include_router(setup_floor_routes(session_manager))
+
 # Admin Danger Zone wipes (Settings → System → Danger Zone)
 from routes.admin_wipe.admin_wipe_routes import setup_admin_wipe_routes
 app.include_router(setup_admin_wipe_routes(session_manager))
