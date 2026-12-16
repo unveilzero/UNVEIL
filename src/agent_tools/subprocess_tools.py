@@ -498,8 +498,13 @@ def _wrap_workspace_namespace(
     return shlex.join(args)
 
 
-def _owned_spec(cwd: str, env: Optional[dict], timeout: int, readonly_extra: tuple = ()) -> containment.ContainmentSpec:
-    """Server-defined boundary shared by the native execution tools."""
+def _owned_spec(cwd: str, env: Optional[dict], timeout: int, readonly_extra: tuple = (),
+                network: str = containment.NETWORK_NONE) -> containment.ContainmentSpec:
+    """Server-defined boundary shared by the native execution tools.
+
+    ``network`` is the value of the sealed launch scope of the command. A
+    caller never takes it from the text of the command.
+    """
     readonly = []
     for prefix in (sys.prefix, sys.base_prefix):
         prefix = os.path.realpath(prefix)
@@ -511,6 +516,7 @@ def _owned_spec(cwd: str, env: Optional[dict], timeout: int, readonly_extra: tup
     return containment.agent_spec(
         cwd, clean_env, timeout,
         readonly_extra=tuple(dict.fromkeys([*readonly, *readonly_extra])),
+        network=network,
     )
 
 
@@ -529,7 +535,8 @@ async def _run_owned_command(command, ctx: dict, *, tool: str, timeout: int, arg
         if (str(ctx.get("owner") or "").strip().casefold(), str(ctx.get("session_id") or "")) != (
                 authority.owner, authority.session_id):
             raise ValueError("Native producer owner or session changed")
-        spec = _owned_spec(agent_cwd(), ctx.get("subproc_env"), timeout, readonly_extra)
+        spec = _owned_spec(agent_cwd(), ctx.get("subproc_env"), timeout, readonly_extra,
+                           network=launch.scope.network)
         validate_launch_spec(launch, spec)
         grant = containment.acquire(
             spec,

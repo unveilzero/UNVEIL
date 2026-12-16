@@ -657,11 +657,62 @@ def _action_from_content(tool_name: str, content: Any) -> str | None:
     return _ACTION_ALIASES.get(tool_name, {}).get(normalized, normalized)
 
 
+BACKGROUND_MARKERS = frozenset(
+    {"#!bg", "#bg", "# bg", "#background", "# background", "@background", "# @background"})
+NETWORK_MARKER = "#!net"
+NETWORK_ASK_TOOLS = frozenset({"bash", "python"})
+NETWORK_ASK_REASON = (
+    "This command asks for the network. With your approval it runs with an exit "
+    "through the proxy, to the hosts on the server list only. Each network "
+    "command needs its own approval."
+)
+
+
+def split_command_markers(content: str) -> tuple[bool, bool, str]:
+    """(background, network, command) from the marker lines that open a command.
+
+    The markers are the first non-empty lines, in any order. A background
+    marker is taken out of the command. The network marker stays in it: it is
+    a comment to the shell and to Python, and the sealed command keeps it.
+    """
+    lines = content.split("\n")
+    background = network = False
+    index = 0
+    while index < len(lines):
+        word = lines[index].strip().lower()
+        if not word:
+            index += 1
+        elif word in BACKGROUND_MARKERS and not background:
+            background = True
+            del lines[index]
+        elif word == NETWORK_MARKER and not network:
+            network = True
+            index += 1
+        else:
+            break
+    return background, network, "\n".join(lines).strip() if background else content
+
+
+def is_network_ask(tool_name: Any, content: Any) -> bool:
+    """Whether this call is a command that asks for the exit."""
+    return (isinstance(tool_name, str) and tool_name in NETWORK_ASK_TOOLS
+            and isinstance(content, str) and split_command_markers(content)[1])
+
+
 def capabilities_for_action(tool_name: Any, content: Any) -> ToolCapabilities:
     """Classify a sealed multiplexed action; ambiguous actions fail high."""
     base = capabilities_for_tool(tool_name)
     if not isinstance(tool_name, str):
         return base
+
+    if is_network_ask(tool_name, content):
+        # The ask makes the command outbound, whatever its wording, and its
+        # output can hold text from the internet.
+        return ToolCapabilities(
+            frozenset(set(base.effects) | {ToolEffect.NETWORK_EGRESS}),
+            ResultIntegrity.EXTERNAL_UNTRUSTED,
+            known=base.known,
+        )
 
     if tool_name in {"web_fetch", "pdf_extract"}:
         payload = content
@@ -1147,6 +1198,10 @@ class ToolRunSecurityContext:
                     "It requires an interactive session."
                 ),
             )
+        # A network ask waits for its own exact approval. It stands before the
+        # bypasses below, so no setting and no task or chat approval covers it.
+        if is_network_ask(tool_name, content):
+            return ToolGateDecision(False, NETWORK_ASK_REASON)
         if not TOOL_APPROVAL_GATE_ENABLED:
             return ToolGateDecision(True)
         if self.approval_gate_bypassed:

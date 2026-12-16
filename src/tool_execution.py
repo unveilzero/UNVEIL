@@ -31,7 +31,12 @@ from src.tool_security import (
     is_public_blocked_tool,
     owner_is_admin_or_single_user,
 )
-from src.tool_capabilities import ToolRunSecurityContext, blocked_tool_result
+from src.tool_capabilities import (
+    ToolRunSecurityContext,
+    blocked_tool_result,
+    is_network_ask,
+    split_command_markers,
+)
 from src.tool_approvals import ExactToolApproval
 from src.tool_policy import ToolPolicy
 from src.client_tool_contract import TUI_ROUTED_BRIDGE_TOOL_NAMES
@@ -394,7 +399,7 @@ async def _route_tool_via_bridge(tool: str, content: str, session_id: Optional[s
     if tool == "bash":
         from src.agent_tools.subprocess_tools import _host_shell_requires_detach, _host_shell_should_auto_poll
 
-        is_background, command = _split_bg_marker(content)
+        is_background, _network, command = split_command_markers(content)
         auto_poll = not is_background and _host_shell_should_auto_poll(command)
         display_command = command if is_background else content
         desc = f"bash: {display_command.strip().splitlines()[0][:80] if display_command.strip() else ''}"
@@ -1511,22 +1516,6 @@ def _promote_image_fields(result: Dict) -> None:
             result[field] = fm.group(1).strip()
 
 
-_BG_MARKERS = {"#!bg", "#bg", "# bg", "#background", "# background", "@background", "# @background"}
-
-
-def _split_bg_marker(content: str):
-    """If the bash content's first non-empty line is a background marker
-    (e.g. `#!bg`), return (True, command_without_marker); else (False, content)."""
-    lines = content.split("\n")
-    i = 0
-    while i < len(lines) and not lines[i].strip():
-        i += 1
-    if i < len(lines) and lines[i].strip().lower() in _BG_MARKERS:
-        del lines[i]
-        return True, "\n".join(lines).strip()
-    return False, content
-
-
 # Variables a legitimate agent bash/python subprocess needs from the host.
 # Anything not listed here is never inherited.
 _SAFE_SUBPROCESS_VARS = frozenset({
@@ -1849,10 +1838,14 @@ async def execute_tool_block(
 
     approval_claimed = False
     if exact_approval is not None:
-        if (
-            not isinstance(security_context, ToolRunSecurityContext)
-            or not security_context.external_untrusted_context_seen
-            or not exact_approval.pending.external_untrusted_context_seen
+        # A network ask gets its approval in each run. Each other exact
+        # approval exists only in a run that external context has armed.
+        if not isinstance(security_context, ToolRunSecurityContext) or not (
+            is_network_ask(exact_approval.pending.tool_name, exact_approval.pending.content)
+            or (
+                security_context.external_untrusted_context_seen
+                and exact_approval.pending.external_untrusted_context_seen
+            )
         ):
             return (
                 f"{getattr(block, 'tool_type', None)}: BLOCKED",
@@ -2214,7 +2207,7 @@ async def _execute_tool_block_impl(
     # isn't held open for a multi-minute install/ffmpeg/download. The always-on
     # monitor re-invokes the agent with the full output when the job finishes.
     if tool == "bash" and session_id and (backend is None or isinstance(backend.resource, NativeBackendResource)):
-        _is_bg, _bg_cmd = _split_bg_marker(content)
+        _is_bg, _network, _bg_cmd = split_command_markers(content)
         if _is_bg and _bg_cmd:
             from src import bg_jobs
             mark_dispatch()

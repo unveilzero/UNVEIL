@@ -14,7 +14,7 @@ import os
 import secrets
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, TYPE_CHECKING
 
 from src.tool_approval_scopes import (
@@ -24,7 +24,7 @@ from src.tool_approval_scopes import (
     ToolApprovalScope,
     scope_for_decision,
 )
-from src.tool_capabilities import ToolCapabilities, capabilities_for_action
+from src.tool_capabilities import ToolCapabilities, capabilities_for_action, is_network_ask
 from src.agent_runtime.authority import RequestAuthority
 
 if TYPE_CHECKING:
@@ -433,9 +433,14 @@ class ToolApprovalStore:
                         roots = (FilesystemRoot.seal(workspace or default_agent_workspace(),
                                                      owner=_normalized_owner(owner)),)
                     if len(roots) == 1:
-                        from dataclasses import replace
                         process_authority = replace(
                             request_authority, launch_scopes=(seal_launch_scope(backend, roots[0]),))
+                if is_network_ask(operation.tool, operation.input):
+                    # The exit is sealed into the launch scope of this one
+                    # proposal. The request authority itself is not widened.
+                    process_authority = replace(process_authority, launch_scopes=tuple(
+                        replace(scope, network="exit") if scope.backend == backend else scope
+                        for scope in process_authority.launch_scopes))
                 process_operation = resolve_process_operation(process_authority, operation, backend)
             from src.browser_identity import native_browser, resolve_browser_operation
             if native_browser(operation, backend):

@@ -509,7 +509,7 @@ class ProcessLaunchScope:
         if self.backend.tool_id not in {"bash", "python"}:
             raise ValueError("Unsupported native launch producer")
         if (not isinstance(self.runtime_roots, tuple) or any(not isinstance(r, PathObservation) for r in self.runtime_roots)
-                or self.network not in {"inherit", "none"}
+                or self.network not in {"inherit", "none", "exit"}
                 or type(self.max_runtime_s) is not int or self.max_runtime_s <= 0):
             raise ValueError("Malformed launch boundary selectors")
 

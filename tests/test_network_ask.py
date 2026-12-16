@@ -1,0 +1,241 @@
+"""A command that asks for the network: its own exact approval, and the exit only with it."""
+
+import os
+from dataclasses import replace
+
+import pytest
+
+from src import bg_jobs, containment, tool_capabilities, tool_execution
+from src.agent_runtime import process_resources as resources
+from src.agent_runtime.authority import OperationGrant, RequestAuthority
+from src.tool_approvals import ToolApprovalStore
+from src.tool_capabilities import (
+    NETWORK_ASK_REASON,
+    ResultIntegrity,
+    ToolEffect,
+    ToolRunSecurityContext,
+    capabilities_for_action,
+    is_network_ask,
+    split_command_markers,
+)
+from src.tool_execution import NO_TOOL_SECURITY_CONTEXT
+from src.tool_types import ToolBlock
+from src.unveil_guard import guard
+from tests.test_command_room import _ask_proxy, exit_room, room  # noqa: F401  (fixtures)
+
+ASK = "#!net\nprintf asked"
+
+
+@pytest.mark.parametrize("content, expected", [
+    ("make test", (False, False, "make test")),
+    ("#!bg\nmake test", (True, False, "make test")),
+    ("#!net\nmake test", (False, True, "#!net\nmake test")),
+    ("#!bg\n#!net\nmake test", (True, True, "#!net\nmake test")),
+    ("#!net\n#!bg\nmake test", (True, True, "#!net\nmake test")),
+    ("\n\n  #!NET  \nmake test", (False, True, "\n\n  #!NET  \nmake test")),
+    ("make test\n#!net", (False, False, "make test\n#!net")),
+    ("#!net now\nmake test", (False, False, "#!net now\nmake test")),
+    ("#!network\nmake test", (False, False, "#!network\nmake test")),
+    ("#!net\n#!net\nmake test", (False, True, "#!net\n#!net\nmake test")),
+])
+def test_the_markers_are_the_first_lines_of_a_command(content, expected):
+    assert split_command_markers(content) == expected
+
+
+def test_only_a_command_tool_can_ask_for_the_network():
+    assert is_network_ask("bash", ASK) and is_network_ask("python", "#!net\nprint(1)")
+    assert not is_network_ask("bash", "printf plain") and not is_network_ask("bash", None)
+    assert not is_network_ask("host_shell", ASK) and not is_network_ask("write_file", ASK)
+
+
+def test_the_ask_makes_the_command_outbound_whatever_its_wording():
+    plain, asked = capabilities_for_action("bash", "make test"), capabilities_for_action("bash", "#!net\nmake test")
+    assert ToolEffect.NETWORK_EGRESS not in plain.effects
+    assert asked.effects == plain.effects | {ToolEffect.NETWORK_EGRESS}
+    assert asked.result_integrity is ResultIntegrity.EXTERNAL_UNTRUSTED
+    assert guard.OUTBOUND not in guard.classify("bash", "make test")
+    assert guard.OUTBOUND in guard.classify("bash", "#!net\nmake test")
+
+
+@pytest.mark.parametrize("context", [
+    {},
+    {"approval_gate_bypassed": True},
+    {"unattended_tools": frozenset({"bash", "python"})},
+    {"external_untrusted_context_seen": True, "approval_gate_bypassed": True},
+])
+def test_a_network_ask_waits_for_its_own_approval_in_each_mode(context, monkeypatch):
+    security = ToolRunSecurityContext(**context)
+    for gate_on in (True, False):
+        monkeypatch.setattr(tool_capabilities, "TOOL_APPROVAL_GATE_ENABLED", gate_on)
+        for tool, content in (("bash", ASK), ("python", "#!net\nprint(1)")):
+            decision = security.decision_for(tool, content)
+            assert not decision.allowed and decision.reason == NETWORK_ASK_REASON
+        assert security.decision_for("bash", "printf plain").allowed
+
+
+# ── The approval and the command start ──────────────────────────────────────
+@pytest.fixture
+def stores(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, "_LAUNCH_DIR", tmp_path / "private" / "launches")
+    monkeypatch.setattr(bg_jobs, "_STORE", tmp_path / "private" / "jobs.json")
+    monkeypatch.setattr(bg_jobs, "_JOBS_DIR", tmp_path / "private" / "jobs")
+    monkeypatch.setattr(tool_execution, "_owner_is_admin", lambda owner: True)
+    work = tmp_path / "work"
+    work.mkdir()
+    return work
+
+
+def _authority(workspace, *tools):
+    return RequestAuthority("ask-request", "alice", "thread", str(workspace),
+                            tuple(OperationGrant(tool) for tool in tools))
+
+
+def _approve(authority, tool, content, *, armed=False):
+    store = ToolApprovalStore()
+    pending = store.create(owner=authority.owner, session_id=authority.session_id, origin_run_id="run",
+        tool_name=tool, content=content, workspace=authority.workspace, request_authority=authority,
+        external_untrusted_context_seen=armed, capabilities=capabilities_for_action(tool, content))
+    return pending, store.consume(pending.approval_id, decision="approve",
+                                  owner=authority.owner, session_id=authority.session_id)
+
+
+async def _dispatch(authority, tool, content, exact=None, security=None):
+    return await tool_execution.execute_tool_block(ToolBlock(tool, content), owner=authority.owner,
+        session_id=authority.session_id, workspace=authority.workspace, request_authority=authority,
+        exact_approval=exact, security_context=security or ToolRunSecurityContext())
+
+
+@pytest.mark.parametrize("tools", [("bash",), ("get_workspace",)])
+def test_the_approval_seals_the_exit_for_the_command_that_asks(tmp_path, stores, tools):
+    authority = _authority(tmp_path, *tools)
+    asked, _ = _approve(authority, "bash", ASK)
+    assert asked.process_operation.launch.scope.network == "exit"
+    assert "network_egress" in asked.effects
+    plain, _ = _approve(authority, "bash", "printf plain", armed=True)
+    assert plain.process_operation.launch.scope.network == "none"
+    # The request itself keeps scopes with no network.
+    assert all(scope.network == "none" for scope in authority.launch_scopes)
+
+
+async def test_an_approved_network_command_runs_with_the_exit(exit_room, stores):
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "bash")
+    command = "#!net\n" + _ask_proxy("other.example.org:443")
+    _, exact = _approve(authority, "bash", command)
+
+    _, result = await _dispatch(authority, "bash", command, exact)
+
+    assert result.get("exit_code") == 0, result
+    assert result["containment"]["network"] == "exit"
+    assert result["containment"]["mechanism"] == containment.ROOM_MECHANISM
+    assert "network" in result["containment"]["enforced"]
+    assert "403 exit proxy: host other.example.org is not on the host list" in result["output"]
+    # One approval is one run of that command.
+    _, replay = await _dispatch(authority, "bash", command, exact)
+    assert replay.get("blocked") is True
+
+
+async def test_an_approval_does_not_open_the_exit_for_a_different_command(exit_room, stores):
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "bash")
+    _, exact = _approve(authority, "bash", ASK)
+    _, result = await _dispatch(authority, "bash", "#!net\nprintf other", exact)
+    assert result.get("blocked") is True and result.get("containment") is None
+    assert not (room_roots / "mine" / "proof.txt").exists()
+
+
+@pytest.mark.parametrize("security", [
+    ToolRunSecurityContext(),
+    ToolRunSecurityContext(approval_gate_bypassed=True),
+    ToolRunSecurityContext(external_untrusted_context_seen=True, approval_gate_bypassed=True),
+])
+async def test_a_network_command_with_no_approval_does_not_run(exit_room, stores, security):
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "bash")
+    _, result = await _dispatch(authority, "bash", "#!net\necho ran > proof.txt", security=security)
+    assert result.get("blocked") is True and result["error"] == NETWORK_ASK_REASON
+    assert not (room_roots / "mine" / "proof.txt").exists()
+
+
+async def test_a_caller_with_no_gate_cannot_start_a_network_command(exit_room, stores):
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "bash")
+    _, result = await _dispatch(authority, "bash", "#!net\necho ran > proof.txt", security=NO_TOOL_SECURITY_CONTEXT)
+    assert result.get("blocked") is True and "no approved exit" in result["error"]
+    assert not (room_roots / "mine" / "proof.txt").exists()
+
+
+async def test_a_command_with_no_ask_gets_no_exit(exit_room, stores):
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "bash")
+    _, result = await _dispatch(authority, "bash", "ls /run 2>/dev/null; echo proxy=${https_proxy:-none}")
+    assert result.get("exit_code") == 0, result
+    assert result["containment"]["network"] == "none" and result["output"] == "proxy=none"
+
+
+async def test_a_child_agent_cannot_use_the_exit(exit_room, stores):
+    room_roots, _box = exit_room
+    child = replace(_authority(room_roots / "mine", "bash"), inherited=True)
+    _, exact = _approve(child, "bash", "#!net\necho ran > proof.txt")
+    _, result = await _dispatch(child, "bash", "#!net\necho ran > proof.txt", exact)
+    assert result.get("blocked") is True
+    assert not (room_roots / "mine" / "proof.txt").exists()
+
+
+async def test_a_host_with_no_exit_refuses_an_approved_network_command(tmp_path, stores, monkeypatch):
+    if not containment._bwrap_available():
+        pytest.skip("functional bubblewrap namespaces unavailable")
+    monkeypatch.delenv("UNVEIL_ROOM_URL", raising=False)
+    monkeypatch.setattr(containment, "_store_path", lambda: tmp_path / "private" / "receipts.json")
+    authority = _authority(stores, "bash")
+    command = "#!net\necho ran > proof.txt"
+    _, exact = _approve(authority, "bash", command)
+    _, result = await _dispatch(authority, "bash", command, exact)
+    assert "containment unavailable (network); command not executed" in result["error"]
+    assert result["containment"]["executed"] is False and not (stores / "proof.txt").exists()
+
+
+async def test_an_approval_of_a_plain_command_still_needs_an_armed_run(tmp_path, stores):
+    authority = _authority(tmp_path, "bash")
+    _, exact = _approve(authority, "bash", "printf plain")
+    _, result = await _dispatch(authority, "bash", "printf plain", exact)
+    assert result.get("blocked") is True and "armed run" in result["error"]
+
+
+def test_the_exit_scope_needs_the_claimed_approval_of_that_command(tmp_path, stores):
+    authority = _authority(tmp_path, "bash")
+    pending, exact = _approve(authority, "bash", ASK)
+    bound = replace(pending.process_operation, exact_approval=exact)
+    from src.agent_runtime.authority import bind_request_authority
+    with bind_request_authority(authority):
+        # The approval was not claimed for a run.
+        with pytest.raises(resources.ResourceIdentityError, match="exact approval"):
+            resources.require_exit_approval(bound)
+        assert exact.claim(owner="alice", session_id="thread", tool_name="bash", content=ASK,
+                           workspace=authority.workspace)
+        resources.require_exit_approval(bound)
+        # A scope with the exit and no approval at all.
+        with pytest.raises(resources.ResourceIdentityError, match="exact approval"):
+            resources.require_exit_approval(replace(bound, exact_approval=None))
+
+
+def test_a_background_job_takes_the_network_value_of_its_sealed_scope(tmp_path, stores, monkeypatch):
+    seen = {}
+
+    def stop(launch, spec):
+        seen["network"], seen["scope"] = spec.network, launch.scope.network
+        raise RuntimeError("stop before the job starts")
+
+    monkeypatch.setattr(resources, "validate_launch_spec", stop)
+    monkeypatch.setattr(containment, "_store_path", lambda: tmp_path / "private" / "receipts.json")
+    authority = _authority(stores, "bash")
+    command = "#!bg\n#!net\nprintf asked"
+    pending, exact = _approve(authority, "bash", command)
+    assert exact.claim(owner="alice", session_id="thread", tool_name="bash", content=command,
+                       workspace=authority.workspace)
+    bound = replace(pending.process_operation, exact_approval=exact)
+    from src.agent_runtime.authority import bind_request_authority
+    with bind_request_authority(authority), resources.bind_process_operation(bound):
+        with pytest.raises(RuntimeError, match="stop before the job starts"):
+            bg_jobs.launch("#!net\nprintf asked", session_id="thread", cwd=str(stores), env={})
+    assert seen == {"network": "exit", "scope": "exit"}
