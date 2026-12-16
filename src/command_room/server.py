@@ -44,6 +44,7 @@ _proc_mode = None  # "private", "none" or "" (no working room)
 def _base_args(proc_mode: str) -> list:
     args = [
         shutil.which("bwrap") or "bwrap", "--die-with-parent", "--new-session", "--unshare-pid",
+        "--unshare-net",
         "--tmpfs", "/",
         "--dir", "/usr", "--ro-bind", "/usr", "/usr",
         "--symlink", "usr/bin", "/bin",
@@ -90,6 +91,8 @@ def _dir_chain(path: str) -> list:
 
 def build_command(request: dict) -> tuple:
     """Validate a request and return (argv, env, timeout). Raises ValueError."""
+    if "network" in request:
+        raise ValueError("network is not a request field; every command runs with no network")
     workspace = request.get("workspace")
     if not isinstance(workspace, str) or not os.path.isabs(workspace):
         raise ValueError("workspace must be an absolute path")
@@ -123,8 +126,6 @@ def build_command(request: dict) -> tuple:
     args += ["--dir", WORKSPACE_MOUNT, "--bind", real, WORKSPACE_MOUNT]
     if real != WORKSPACE_MOUNT and not _inside(real, ("/usr", "/etc", "/tmp", "/dev", "/proc")):
         args += _dir_chain(real) + ["--dir", real, "--bind", real, real]
-    if request.get("network") == "none":
-        args.append("--unshare-net")
     args += ["--chdir", WORKSPACE_MOUNT]
     return args + argv, env, timeout
 

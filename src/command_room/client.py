@@ -69,13 +69,13 @@ def ping(url: str, token: str, timeout: float = 2.0):
 
 
 def _parse(argv):
-    options = {"workspace": "", "timeout": 60, "network": "inherit", "readonly": []}
+    options = {"workspace": "", "timeout": 60, "readonly": []}
     index = 0
     while index < len(argv):
         item = argv[index]
         if item == "--":
             return options, argv[index + 1:]
-        if item in ("--workspace", "--timeout", "--network", "--readonly") and index + 1 < len(argv):
+        if item in ("--workspace", "--timeout", "--readonly") and index + 1 < len(argv):
             value = argv[index + 1]
             if item == "--readonly":
                 options["readonly"].append(value)
@@ -118,7 +118,7 @@ def main(argv=None) -> int:
     try:
         sock.sendall(wire.header({
             "token": token, "workspace": options["workspace"], "argv": command, "env": env,
-            "timeout": options["timeout"], "network": options["network"], "readonly": options["readonly"],
+            "timeout": options["timeout"], "readonly": options["readonly"],
         }))
     except (OSError, ValueError) as error:
         sys.stderr.write(f"command room: could not send the command ({error}); not executed\n")

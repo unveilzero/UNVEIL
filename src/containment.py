@@ -1018,8 +1018,7 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
         return _bwrap_prefix(spec) + info_args + parts
     if grant.mechanism == ROOM_MECHANISM:
         relay = [sys.executable or "python3", "-I", _ROOM_CLIENT,
-                 "--workspace", spec.workspace, "--timeout", str(int(spec.wall_clock_s)),
-                 "--network", spec.network]
+                 "--workspace", spec.workspace, "--timeout", str(int(spec.wall_clock_s))]
         for path in spec.readonly_extra:
             relay += ["--readonly", path]
         return relay + ["--", *parts]

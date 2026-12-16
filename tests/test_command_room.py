@@ -40,7 +40,7 @@ def test_requests_are_validated_before_anything_runs(tmp_path, monkeypatch):
     argv, env, timeout = server.build_command(good)
     assert argv[-2:] == ["/bin/echo", "hi"] and timeout == 10
     assert "SECRET_KEY" not in env and env["LANG"] == "C.UTF-8" and env["HOME"] == "/workspace"
-    assert "--unshare-pid" in argv and "--tmpfs" in argv
+    assert "--unshare-pid" in argv and "--unshare-net" in argv and "--tmpfs" in argv
     # Nothing but the workspace is writable inside.
     binds = [argv[i + 1] for i, part in enumerate(argv) if part == "--bind"]
     assert set(binds) == {str(inside.resolve())}
@@ -57,6 +57,8 @@ def test_requests_are_validated_before_anything_runs(tmp_path, monkeypatch):
         {"timeout": 10 ** 6},
         {"timeout": True},
         {"env": "PATH=/usr/bin"},
+        {"network": "inherit"},
+        {"network": "none"},
     ):
         with pytest.raises(ValueError):
             server.build_command({**good, **change})
@@ -158,6 +160,21 @@ def test_a_command_sees_only_its_workspace(room):
     assert "must-not-reach-commands" not in out and "UNVEIL_ROOM" not in out and TOKEN not in out
     assert "another chat" not in out
     assert b"No such file or directory" in done.stderr
+
+
+def test_a_command_has_no_network(room):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        ports = (listener.getsockname()[1], int(os.environ["UNVEIL_ROOM_URL"].rsplit(":", 1)[1]))
+        tries = "; ".join(f"(exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && echo reached-{port}" for port in ports)
+        done = _relay(room, f"{tries}; (exec 3<>/dev/tcp/192.0.2.1/443) 2>/dev/null && echo reached-outside; echo done")
+    assert done.stdout == b"done\n"
+
+
+def test_the_relay_takes_no_network_argument():
+    with pytest.raises(SystemExit, match="unexpected argument '--network'"):
+        room_client._parse(["--workspace", "/workspace", "--network", "inherit", "--", "true"])
 
 
 def test_output_exit_code_and_stdin_come_back(room):
