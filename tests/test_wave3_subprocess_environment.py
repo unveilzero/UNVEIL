@@ -16,11 +16,17 @@ def test_closed_subprocess_environment_drops_all_unlisted_credentials(monkeypatc
 
 
 async def test_real_python_child_does_not_inherit_ambient_credentials(workspace, monkeypatch):
-    from tests.test_runtime_resource_integration import authority, dispatch
+    # The guard refuses a command that lists the environment (tests/test_unveil_guard_scan.py).
+    # This test checks the layer below the guard: the environment that the tool gives to a real child.
+    from src.agent_tools.subprocess_tools import PythonTool
+    from tests.process_resource_helpers import launch_authority
+    from tests.test_runtime_resource_integration import authority
     for name in ('OPENAI_API_KEY', 'HF_TOKEN', 'PATH_TOKEN', 'DATABASE_URL', 'ODYSSEUS_INTERNAL_TOKEN'):
         monkeypatch.setenv(name, 'never-inherit-this-value')
-    _, result = await dispatch(authority(workspace, 'python'), 'python',
-        'import os\nprint(any(v == "never-inherit-this-value" for v in os.environ.values()))')
+    code = 'import os\nprint(any(v == "never-inherit-this-value" for v in os.environ.values()))'
+    admitted = authority(workspace, 'python')
+    with launch_authority(code, workspace, tool='python', authority=admitted):
+        result = await PythonTool().execute(code, {'owner': admitted.owner, 'session_id': admitted.session_id})
     assert result['exit_code'] == 0 and result['output'] == 'False'
 
 
