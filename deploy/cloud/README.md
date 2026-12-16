@@ -58,8 +58,9 @@ chats only.
 Commands an agent runs do not run inside the app. They are handed to a second
 container, the command room, which is given the agent workspace and nothing
 else: no data directory, no database, no keys and none of the app's settings.
-Each command also gets its own private space inside that container. If the
-room is missing or cannot do this, the command is refused.
+Each command also gets its own private space inside that container, with no
+network. The room container itself is on a network with no route to the
+internet. If the room is missing or cannot do this, the command is refused.
 
 `update.sh` creates the secret the app and the room share. To see what a
 command can reach on your server:
@@ -67,6 +68,26 @@ command can reach on your server:
 ```bash
 bash deploy/cloud/check-box.sh
 ```
+
+## The exit for a network command
+
+A command gets the network only when it asks for it and a person approves
+that exact command. An agent asks with the line `#!net` at the top of the
+command. No setting and no approval for a full task covers the ask.
+
+An approved command still has no network of its own. It reaches the exit
+proxy, a third container, through one socket file. The proxy opens a
+connection only to a host name in `deploy/cloud/exit/hosts.txt`, on port 443,
+and writes a record of each connection that it opens or refuses. The list is
+empty after install, so no command gets out until you add a host:
+
+```bash
+nano deploy/cloud/exit/hosts.txt
+```
+
+Write one exact host name on each line. A change needs no restart. A host
+that takes uploads is a way out for data, so keep the list short.
+`check-box.sh` shows the list, tests the exit and prints the last records.
 
 ## Public website
 

@@ -354,6 +354,7 @@ def require_launch(tool, *, cwd, content=None):
     if bound is None or bound.launch is None or bound.operation.tool != tool:
         raise ResourceIdentityError("Native process producer has no bound launch reservation")
     require_process_admission(bound)
+    require_exit_approval(bound)
     bound.validate()
     if Path(cwd).resolve() != Path(bound.launch.scope.root.path):
         raise ResourceIdentityError("Launch workspace changed")
@@ -362,18 +363,40 @@ def require_launch(tool, *, cwd, content=None):
     return bound.launch
 
 
+def _holds_exact_claim(bound, authority):
+    """Whether a person approved this exact bound operation and the approval was claimed for it."""
+    approval = bound.exact_approval
+    return not (authority.inherited or approval is None or not approval._claimed
+                or approval.pending.process_operation is None
+                or approval.pending.process_operation.to_dict() != bound.to_dict())
+
+
 def require_process_admission(bound):
     from src.agent_runtime.authority import active_request_authority
     authority = active_request_authority()
     if authority is None or (authority.owner, authority.request_id, _thread(authority)) != (
             bound.owner, bound.request_id, bound.thread_id):
         raise ResourceIdentityError("Producer application authority changed")
-    if not authority.permits(bound.operation):
-        approval = bound.exact_approval
-        if (authority.inherited or approval is None or not approval._claimed
-                or approval.pending.process_operation is None
-                or approval.pending.process_operation.to_dict() != bound.to_dict()):
-            raise ResourceIdentityError("Producer operation has no request admission or exact claim")
+    if not authority.permits(bound.operation) and not _holds_exact_claim(bound, authority):
+        raise ResourceIdentityError("Producer operation has no request admission or exact claim")
+
+
+def require_exit_approval(bound):
+    """The exit and the network marker go together, and only with an exact claim.
+
+    A command that asks for the network runs only with a launch scope that was
+    sealed with the exit in its approval. A request grant for the tool is not
+    enough for the exit.
+    """
+    from src.agent_runtime.authority import active_request_authority
+    from src.tool_capabilities import is_network_ask
+    asked = is_network_ask(bound.operation.tool, bound.operation.input)
+    sealed = bound.launch.scope.network == "exit"
+    if asked and not sealed:
+        raise ResourceIdentityError(
+            "This command asks for the network, but it has no approved exit. It was not executed.")
+    if sealed and not (asked and _holds_exact_claim(bound, active_request_authority())):
+        raise ResourceIdentityError("The exit needs an exact approval of this command. It was not executed.")
 
 
 def guard_launch_workspace(root):

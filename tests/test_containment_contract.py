@@ -95,10 +95,10 @@ def test_enforced_never_exceeds_what_the_spec_requested(monkeypatch, workspace):
     enforcing(monkeypatch)
     install(monkeypatch, mechanism("generous", 10, containment.DIMENSIONS))
     grant = containment.acquire(spec_for(workspace), owner="session-1")
-    # network/memory/process_count were not asked for, so they are not enforced
-    # even though the mechanism offers them.
+    # memory/process_count were not asked for, so they are not enforced even
+    # though the mechanism offers them.
     assert grant.enforced == frozenset(containment.DEFAULT_REQUIRED)
-    assert containment.NETWORK not in grant.enforced
+    assert containment.MEMORY not in grant.enforced
     assert grant.degraded == ()
 
 
@@ -139,7 +139,7 @@ async def test_uncontainable_request_does_not_execute(monkeypatch, workspace, no
     assert "filesystem" in result["error"]
     assert result["containment"]["contained"] is False
     assert result["containment"]["executed"] is False
-    assert result["containment"]["unenforced_required"] == ["filesystem"]
+    assert result["containment"]["unenforced_required"] == ["filesystem", "network"]
     # A run that could not be contained is distinguishable from a contained run
     # that failed: there is no output key at all, and `executed` is explicit.
     assert "output" not in result
@@ -154,10 +154,21 @@ def test_unavailable_names_every_missing_dimension_and_the_mechanism_tried(
     with pytest.raises(containment.ContainmentUnavailable) as caught:
         containment.acquire(spec, owner="session-1")
     assert caught.value.missing == frozenset({
-        containment.FILESYSTEM, containment.PROCESS_TREE,
+        containment.FILESYSTEM, containment.PROCESS_TREE, containment.NETWORK,
     })
     assert caught.value.mechanism_tried == "group_only"
     assert "containment unavailable" in str(caught.value)
+
+
+def test_a_host_that_cannot_cut_the_network_refuses_the_command(monkeypatch, workspace, no_spawn):
+    enforcing(monkeypatch)
+    install(monkeypatch, mechanism("no_network_cut", 10, {
+        containment.FILESYSTEM, containment.PROCESS_TREE, containment.WALL_CLOCK,
+    }))
+    with pytest.raises(containment.ContainmentUnavailable) as caught:
+        containment.acquire(containment.agent_spec(workspace, {}, 5), owner="session-1")
+    assert caught.value.missing == frozenset({containment.NETWORK})
+    assert no_spawn == []
 
 
 def test_no_mechanism_at_all_still_refuses_rather_than_running(
@@ -201,15 +212,13 @@ async def test_a_forged_grant_cannot_buy_a_spawn(monkeypatch, workspace, no_spaw
 def test_unavailable_best_effort_dimension_is_reported_not_refused(monkeypatch, workspace):
     enforcing(monkeypatch)
     install(monkeypatch, mechanism("fake", 10, containment.DEFAULT_REQUIRED))
-    spec = containment.agent_spec(
-        workspace, {}, 5, network=containment.NETWORK_NONE, max_memory_bytes=1 << 30,
-    )
+    spec = containment.agent_spec(workspace, {}, 5, max_memory_bytes=1 << 30)
     grant = containment.acquire(spec, owner="session-1")
     assert grant.contained is True
-    assert grant.degraded == (containment.MEMORY, containment.NETWORK)
+    assert grant.degraded == (containment.MEMORY,)
     # And it is reported as fact in the model-visible block, never as permission.
     block = grant.to_dict()
-    assert block["degraded"] == ["memory", "network"]
+    assert block["degraded"] == ["memory"]
     assert block["contained"] is True
     assert "env" not in block
 
@@ -319,10 +328,10 @@ def test_report_only_records_the_shortfall_instead_of_refusing(monkeypatch, work
         "group_only", 10, {containment.PROCESS_TREE, containment.WALL_CLOCK},
     ))
     grant = containment.acquire(containment.agent_spec(workspace, {}, 5), owner="s")
-    assert grant.unenforced_required == ("filesystem",)
+    assert grant.unenforced_required == ("filesystem", "network")
     assert grant.contained is False
     assert grant.mode == containment.MODE_REPORT_ONLY
-    assert grant.to_dict()["unenforced_required"] == ["filesystem"]
+    assert grant.to_dict()["unenforced_required"] == ["filesystem", "network"]
 
 
 def test_report_only_logs_the_shortfall_once_per_grant(monkeypatch, workspace, caplog):
@@ -357,7 +366,6 @@ def test_enforcement_is_the_shipped_default():
 @pytest.mark.parametrize("mode", [containment.MODE_ENFORCING, containment.MODE_REPORT_ONLY])
 @pytest.mark.parametrize("overrides, fragment", [
     ({"required": frozenset({"telepathy"})}, "unknown required dimension"),
-    ({"required": frozenset({containment.NETWORK})}, "does not request it"),
     ({"required": frozenset({containment.MEMORY})}, "does not request it"),
     ({"wall_clock_s": 0}, "must be positive"),
     ({"wall_clock_s": -1}, "must be positive"),
@@ -365,6 +373,7 @@ def test_enforcement_is_the_shipped_default():
     ({"max_memory_bytes": 0}, "max_memory_bytes must be a positive int"),
     ({"max_processes": -4}, "max_processes must be a positive int"),
     ({"network": "maybe"}, "network must be"),
+    ({"network": "inherit"}, "network must be"),
     ({"env": {"A": 1}}, "env keys and values must be str"),
     ({"env": {"A": "x\x00y"}}, "must not contain NUL"),
     ({"writable_extra": ("relative/path",)}, "must be absolute"),

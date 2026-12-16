@@ -93,8 +93,8 @@ def launch(command: str, session_id: str, cwd: Optional[str] = None,
     cwd = cwd or os.getcwd()
     launch_resource = require_launch("bash", cwd=cwd)
     bound = active_process_operation()
-    from src.tool_execution import _split_bg_marker
-    marked, proposed = _split_bg_marker(bound.operation.input)
+    from src.tool_capabilities import split_command_markers
+    marked, _network, proposed = split_command_markers(bound.operation.input)
     if command != (proposed if marked else bound.operation.input).strip() or session_id != launch_resource.thread_id:
         raise ValueError("Background launch operation or session changed")
     authority = active_request_authority()
@@ -107,7 +107,7 @@ def launch(command: str, session_id: str, cwd: Optional[str] = None,
 
     from src import containment
     from src.agent_tools.subprocess_tools import _owned_spec, _replace_workspace_alias
-    spec = _owned_spec(cwd or os.getcwd(), env, max_runtime_s)
+    spec = _owned_spec(cwd or os.getcwd(), env, max_runtime_s, network=launch_resource.scope.network)
     validate_launch_spec(launch_resource, spec)
     grant = containment.acquire(spec, owner=f"bg:{session_id}")
     bounded_command = command

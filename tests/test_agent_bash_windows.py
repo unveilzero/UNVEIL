@@ -175,7 +175,7 @@ async def test_windows_bash_does_not_use_a_stray_tmux_executable(monkeypatch, tm
     # Every bash result now carries the execution boundary it actually got.
     # Asserting dict equality here would make that field impossible to add
     # without touching a test about tmux, so the shape is asserted instead.
-    assert result["containment"]["network"] == "inherit"
+    assert result["containment"]["network"] == "none"
     assert captured["command"] == "pwd"
     assert captured["kwargs"]["cwd"] == workspace
 

@@ -40,9 +40,12 @@ deployment detail.
   ``unenforced_required``, logged once, and the command runs.
 
 The shipped default is enforcing. Hosts without functional namespaces refuse
-native agent execution requiring filesystem and process-tree containment.
-Report-only remains an explicit internal diagnostic posture, never a tool or
-deployment setting. Networking is inherited unless the spec requests isolation.
+native agent execution requiring filesystem, process-tree and network
+containment. Report-only remains an explicit internal diagnostic posture, never
+a tool or deployment setting. Every contained command runs with no network.
+The one other network value is the exit: the command still has no network of
+its own and reaches listed hosts through the exit proxy of the command room.
+Only the room can give it, so any other host refuses a command that asks.
 """
 
 from __future__ import annotations
@@ -96,16 +99,15 @@ DIMENSIONS = frozenset({
     FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK, MEMORY, PROCESS_COUNT,
 })
 
-#: What every model-reachable spawn must have. Filesystem scope and an
-#: authoritative kill are the two the tree currently lacks; a wall clock it has
-#: but does not enforce past the leader process. Network, memory and process
-#: count stay best-effort until mechanisms for them exist on every platform
+#: What every model-reachable spawn must have: filesystem scope, an
+#: authoritative kill, a wall clock and no network. Memory and process count
+#: stay best-effort until mechanisms for them exist on every platform
 #: (Waves 5A/5B), because requiring a dimension no mechanism provides refuses
 #: every command on every host.
-DEFAULT_REQUIRED = frozenset({FILESYSTEM, PROCESS_TREE, WALL_CLOCK})
+DEFAULT_REQUIRED = frozenset({FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK})
 
-NETWORK_INHERIT = "inherit"
 NETWORK_NONE = "none"
+NETWORK_EXIT = "exit"
 
 # A grant record is kept this long after release so a restart can tell a reaped
 # job from one it never saw, then pruned so the store cannot grow without bound.
@@ -187,7 +189,7 @@ class ContainmentSpec:
     env: Mapping[str, str]
     wall_clock_s: int
     required: frozenset[str] = DEFAULT_REQUIRED
-    network: str = NETWORK_INHERIT
+    network: str = NETWORK_NONE
     writable_extra: tuple[str, ...] = ()
     readonly_extra: tuple[str, ...] = ()
     max_output_bytes: int = MAX_OUTPUT_CHARS
@@ -207,13 +209,11 @@ class ContainmentSpec:
     def requested(self) -> frozenset[str]:
         """Dimensions this spec actually asks about.
 
-        A spec that leaves ``network`` inherited is not asking for network
+        A spec that sets no memory or process limit is not asking for that
         containment, so a mechanism without it is not degraded — it gave the
         spec everything the spec wanted.
         """
-        asked = {FILESYSTEM, PROCESS_TREE, WALL_CLOCK}
-        if self.network == NETWORK_NONE:
-            asked.add(NETWORK)
+        asked = {FILESYSTEM, PROCESS_TREE, WALL_CLOCK, NETWORK}
         if self.max_memory_bytes is not None:
             asked.add(MEMORY)
         if self.max_processes is not None:
@@ -384,7 +384,7 @@ def _room_provides(spec: ContainmentSpec) -> frozenset[str]:
     if not any(workspace == root or workspace.startswith(root + os.sep) for root in roots):
         return frozenset({WALL_CLOCK})
     provided = {FILESYSTEM, PROCESS_TREE, WALL_CLOCK}
-    if spec.network == NETWORK_NONE:
+    if spec.network == NETWORK_NONE or answer.get("exit") is True:
         provided.add(NETWORK)
     return frozenset(provided)
 
@@ -459,10 +459,11 @@ def _rlimit_dimensions(spec: ContainmentSpec) -> set[str]:
 
 def _bwrap_provides(spec: ContainmentSpec) -> frozenset[str]:
     # bwrap gives the private root and the workspace bind (filesystem), a new
-    # PID namespace plus --die-with-parent (process_tree), and --unshare-net when the
-    # spec asked for no network. The wall clock and the resource limits are
-    # ours either way, applied to the bwrap process itself so its descendants
-    # inherit them.
+    # PID namespace plus --die-with-parent (process_tree), and --unshare-net
+    # (network). bwrap has no exit, so a spec that asks for the exit does not
+    # get the network dimension here. The wall clock and the resource limits
+    # are ours either way, applied to the bwrap process itself so its
+    # descendants inherit them.
     provided = {FILESYSTEM, PROCESS_TREE, WALL_CLOCK} | _rlimit_dimensions(spec)
     if spec.network == NETWORK_NONE:
         provided.add(NETWORK)
@@ -632,10 +633,10 @@ def _validate_spec(spec: ContainmentSpec) -> ContainmentSpec:
     if contradictory:
         raise ValueError(
             f"containment: required {sorted(contradictory)} but the spec does not "
-            "request it (set network='none', max_memory_bytes or max_processes)"
+            "request it (set max_memory_bytes or max_processes)"
         )
-    if spec.network not in (NETWORK_INHERIT, NETWORK_NONE):
-        raise ValueError(f"containment: network must be 'inherit' or 'none', got {spec.network!r}")
+    if spec.network not in (NETWORK_NONE, NETWORK_EXIT):
+        raise ValueError(f"containment: network must be 'none' or 'exit', got {spec.network!r}")
     if not isinstance(spec.wall_clock_s, int) or isinstance(spec.wall_clock_s, bool):
         raise ValueError("containment: wall_clock_s must be an int")
     if spec.wall_clock_s <= 0:
@@ -947,9 +948,7 @@ def _bwrap_prefix(spec: ContainmentSpec) -> list[str]:
     if workspace not in _RESERVED_BIND_DESTS and workspace not in {"/usr", "/etc"}:
         args.extend(_dir_chain(workspace, mounted))
         args.extend(("--bind", workspace, workspace))
-    if spec.network == NETWORK_NONE:
-        args.append("--unshare-net")
-    args.extend(("--chdir", WORKSPACE_MOUNT))
+    args.extend(("--unshare-net", "--chdir", WORKSPACE_MOUNT))
     return args
 
 
@@ -1018,8 +1017,9 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
         return _bwrap_prefix(spec) + info_args + parts
     if grant.mechanism == ROOM_MECHANISM:
         relay = [sys.executable or "python3", "-I", _ROOM_CLIENT,
-                 "--workspace", spec.workspace, "--timeout", str(int(spec.wall_clock_s)),
-                 "--network", spec.network]
+                 "--workspace", spec.workspace, "--timeout", str(int(spec.wall_clock_s))]
+        if spec.network == NETWORK_EXIT:
+            relay.append("--exit")
         for path in spec.readonly_extra:
             relay += ["--readonly", path]
         return relay + ["--", *parts]
