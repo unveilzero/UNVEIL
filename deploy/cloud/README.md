@@ -58,8 +58,9 @@ chats only.
 Commands an agent runs do not run inside the app. They are handed to a second
 container, the command room, which is given the agent workspace and nothing
 else: no data directory, no database, no keys and none of the app's settings.
-Each command also gets its own private space inside that container. If the
-room is missing or cannot do this, the command is refused.
+Each command also gets its own private space inside that container, with no
+network. The room container itself is on a network with no route to the
+internet. If the room is missing or cannot do this, the command is refused.
 
 `update.sh` creates the secret the app and the room share. To see what a
 command can reach on your server:

@@ -82,7 +82,10 @@ services:
       - odysseus
 
 networks:
+  # The room network carries only the app's connection to the room. It has no
+  # route to the internet.
   room:
+    internal: true
 
 volumes:
   caddy_data:

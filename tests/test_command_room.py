@@ -107,6 +107,14 @@ def test_unreachable_room_is_not_available(monkeypatch):
 
 
 # ── Against a real room ─────────────────────────────────────────────────────
+def test_the_cloud_room_network_has_no_route_out():
+    import yaml
+    overlay = yaml.safe_load((ROOT / "deploy/cloud/docker-compose.cloud.yml").read_text())
+    assert overlay["networks"]["room"] == {"internal": True}
+    assert overlay["services"]["room"]["networks"] == ["room"]
+    assert "ports" not in overlay["services"]["room"]
+
+
 def _free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
