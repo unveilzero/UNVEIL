@@ -96,7 +96,7 @@ def test_home_interpreter_is_bound_read_only(workspace, monkeypatch):
     assert argv[index - 1] == "--ro-bind"
     assert "--unshare-pid" in argv
     assert "--dev-bind" not in argv
-    assert "--unshare-net" not in argv
+    assert "--unshare-net" in argv
 
 
 async def test_actual_namespace_hides_host_pid_tree_and_sibling(namespaces):
@@ -189,7 +189,7 @@ async def test_repeated_release_does_not_signal_reused_pid(workspace, monkeypatc
         await containment.run(grant, "echo forbidden")
 
 
-async def test_default_namespace_preserves_loopback_sidecars(namespaces):
+async def test_a_command_cannot_reach_a_loopback_service(namespaces):
     async def reply(reader, writer):
         writer.write(b"sidecar\n")
         await writer.drain()
@@ -202,9 +202,9 @@ async def test_default_namespace_preserves_loopback_sidecars(namespaces):
             f"import socket\ns=socket.create_connection(('127.0.0.1', {port}), timeout=2)\n"
             "print(s.recv(100).decode().strip())\ns.close()", {},
         )
-    assert result["output"] == "sidecar", result
-    assert result["containment"]["network"] == "inherit"
-    assert "network" not in result["containment"]["enforced"]
+    assert result["exit_code"] != 0 and "sidecar" not in result["output"], result
+    assert result["containment"]["network"] == "none"
+    assert "network" in result["containment"]["enforced"]
 
 
 def _assert_sandboxed_shell_output(result, expected):
@@ -290,10 +290,8 @@ async def test_partial_initialization_reaps_before_model_code_starts(namespaces,
     assert containment.active_grants() == []
 
 
-async def test_explicit_network_isolation_is_established_or_refused(namespaces):
-    spec = replace(subprocess_tools._owned_spec(str(namespaces), dict(os.environ), 5),
-                   network=containment.NETWORK_NONE,
-                   required=containment.DEFAULT_REQUIRED | {containment.NETWORK})
+async def test_network_isolation_is_established_or_refused(namespaces):
+    spec = subprocess_tools._owned_spec(str(namespaces), dict(os.environ), 5)
     host_namespace = os.readlink("/proc/self/ns/net")
     grant = containment.acquire(spec, owner="network-hook")
     try:

@@ -307,11 +307,9 @@ def _execution_boundary(
     through :mod:`src.containment` means one mechanism table, one answer, and a
     ``containment`` block in the tool result either way.
 
-    ``network`` is left inherited on purpose: ``--unshare-net`` was measured to
-    cut the loopback sidecars this product depends on (ChromaDB on 8100), and
-    the Dockerfile installs ``nmap``/``iproute2``/``dnsutils`` because
-    Docker-hosted agents are expected to do LAN work. It is a reported
-    dimension here, not an enforced one.
+    ``network`` is a required dimension: an agent command runs with no
+    network, loopback services of the app included, and a host that cannot
+    establish that refuses the command.
     """
     try:
         return containment.probe(

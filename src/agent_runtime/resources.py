@@ -498,7 +498,7 @@ class ProcessLaunchScope:
     root: FilesystemRoot
     required: frozenset[str]
     runtime_roots: tuple[PathObservation, ...] = ()
-    network: str = "inherit"
+    network: str = "none"
     max_runtime_s: int = 3600
 
     def __post_init__(self):
