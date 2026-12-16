@@ -153,7 +153,7 @@ def _free_port():
         return sock.getsockname()[1]
 
 
-def _start_room(tmp_path, monkeypatch, **settings):
+def _start_room(tmp_path, monkeypatch, python=sys.executable, **settings):
     if not containment._bwrap_available():
         pytest.skip("functional bubblewrap namespaces unavailable")
     roots = tmp_path / "workspaces"
@@ -164,7 +164,7 @@ def _start_room(tmp_path, monkeypatch, **settings):
     env = {"PATH": os.environ.get("PATH", ""), "UNVEIL_ROOM_TOKEN": TOKEN,
            "UNVEIL_ROOM_WORKSPACES": str(roots), "UNVEIL_ROOM_PORT": str(port),
            "ROOM_HOST_SECRET": "must-not-reach-commands", **settings}
-    proc = subprocess.Popen([sys.executable, "-I", str(SERVER)], env=env,
+    proc = subprocess.Popen([python, "-I", str(SERVER)], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     url = f"127.0.0.1:{port}"
     for _ in range(50):
@@ -189,6 +189,15 @@ def room(tmp_path, monkeypatch):
     proc.wait(timeout=5)
 
 
+def _python_under_usr():
+    """An interpreter for a room that gives the exit. That room starts the relay inside the
+    private space, which holds /usr, so its interpreter must be under /usr."""
+    for python in (sys.executable, "/usr/bin/python3"):
+        if os.path.realpath(python).startswith("/usr/") and os.path.exists(python):
+            return python
+    pytest.skip("a room with the exit needs an interpreter under /usr")
+
+
 @pytest.fixture
 def exit_room(tmp_path, monkeypatch):
     """A room next to a real exit proxy. The host list holds one name."""
@@ -206,7 +215,8 @@ def exit_room(tmp_path, monkeypatch):
             time.sleep(0.1)
         else:
             pytest.fail("the proxy did not start")
-        roots, proc = _start_room(tmp_path, monkeypatch, UNVEIL_ROOM_EXIT_SOCKET=str(box / "proxy.sock"))
+        roots, proc = _start_room(tmp_path, monkeypatch, python=_python_under_usr(),
+                                  UNVEIL_ROOM_EXIT_SOCKET=str(box / "proxy.sock"))
         yield roots, box
         proc.kill()
         proc.wait(timeout=5)
@@ -309,6 +319,11 @@ async def test_the_app_gets_the_exit_from_the_room_only(exit_room, monkeypatch):
     with pytest.raises(containment.ContainmentUnavailable) as caught:
         containment.acquire(spec, owner="room-test")
     assert caught.value.missing == frozenset({containment.NETWORK})
+
+
+def test_a_room_with_an_interpreter_outside_usr_gets_a_system_one(monkeypatch):
+    monkeypatch.setattr(sys, "executable", "/opt/tools/python/bin/python")
+    assert _python_under_usr() == "/usr/bin/python3"
 
 
 async def test_a_room_with_no_proxy_does_not_give_the_exit(room):
