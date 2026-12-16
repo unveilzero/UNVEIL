@@ -45,8 +45,10 @@ services:
     environment:
       - UNVEIL_ROOM_TOKEN=${UNVEIL_ROOM_TOKEN:-}
       - UNVEIL_ROOM_WORKSPACES=/app/data/agent_workspace
+      - UNVEIL_ROOM_EXIT_SOCKET=/run/unveil-exit/proxy.sock
     volumes:
       - ${APP_DATA_DIR:-./data}/agent_workspace:/app/data/agent_workspace:z
+      - exit_socket:/run/unveil-exit:ro,z
     networks:
       - room
     security_opt:
@@ -61,6 +63,38 @@ services:
     mem_limit: 1g
     pids_limit: 512
     cpus: 1.0
+
+  # The exit proxy: the one path to the internet for a command with an
+  # approved exit. It opens connections only to the host names in
+  # deploy/cloud/exit/hosts.txt, on port 443, and records each one. It shares
+  # a socket file with the room and nothing else: it is not on the room
+  # network and not on the network of the app.
+  exit:
+    image: ${ODYSSEUS_IMAGE:-unveil-local:latest}
+    pull_policy: never
+    restart: unless-stopped
+    entrypoint: ["python", "-I", "/app/src/command_room/exit_proxy.py"]
+    # The socket and record volumes belong to root. The proxy runs with no
+    # capability and cannot get one.
+    user: "0:0"
+    environment:
+      - UNVEIL_EXIT_SOCKET=/run/unveil-exit/proxy.sock
+      - UNVEIL_EXIT_HOSTS=/etc/unveil-exit/hosts.txt
+      - UNVEIL_EXIT_RECORDS=/var/lib/unveil-exit/records.jsonl
+    volumes:
+      - exit_socket:/run/unveil-exit:z
+      - exit_records:/var/lib/unveil-exit
+      - ./deploy/cloud/exit:/etc/unveil-exit:ro,z
+    networks:
+      - exit
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+    cpus: 0.5
 
   caddy:
     image: docker.io/library/caddy:2-alpine
@@ -86,7 +120,13 @@ networks:
   # route to the internet.
   room:
     internal: true
+  # The exit network holds the exit proxy alone.
+  exit:
 
 volumes:
   caddy_data:
   caddy_config:
+  # The socket file that the exit proxy and the room share.
+  exit_socket:
+  # The connection records of the exit proxy. No other container gets them.
+  exit_records:

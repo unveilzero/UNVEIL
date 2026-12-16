@@ -126,6 +126,27 @@ def test_the_cloud_room_network_has_no_route_out():
     assert "ports" not in overlay["services"]["room"]
 
 
+def test_the_cloud_exit_proxy_shares_only_the_socket_with_the_room():
+    import yaml
+    from src.command_room import exit_proxy
+    overlay = yaml.safe_load((ROOT / "deploy/cloud/docker-compose.cloud.yml").read_text())
+    services = overlay["services"]
+    proxy, room_service, app = services["exit"], services["room"], services["odysseus"]
+    assert proxy["networks"] == ["exit"] and "ports" not in proxy
+    assert overlay["networks"]["exit"] is None  # a network of its own, with a route out
+    assert proxy["cap_drop"] == ["ALL"] and proxy["read_only"] is True
+    assert "no-new-privileges:true" in proxy["security_opt"]
+    assert "exit_socket:/run/unveil-exit:ro,z" in room_service["volumes"]
+    assert "UNVEIL_ROOM_EXIT_SOCKET=/run/unveil-exit/proxy.sock" in room_service["environment"]
+    # The records and the host list go to the proxy alone, and the app gets nothing of the exit.
+    for other in (room_service, app):
+        text = str(other.get("volumes", [])) + str(other.get("networks", []))
+        assert "exit_records" not in text and "deploy/cloud/exit" not in text and "'exit'" not in text
+    assert "exit" not in str(app.get("volumes", []))
+    # After install the list holds no host, so no command gets out.
+    assert exit_proxy.read_hosts(str(ROOT / "deploy/cloud/exit/hosts.txt")) == frozenset()
+
+
 def _free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

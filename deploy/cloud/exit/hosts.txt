@@ -1,0 +1,5 @@
+# Hosts that a command with an approved exit can reach, on port 443 only.
+# One exact host name on each line, for example: pypi.org
+# No wildcard, no address in numbers, no port. A line that is not an exact
+# host name stops the exit until it is corrected.
+# An empty list means no exit. A change needs no restart.
