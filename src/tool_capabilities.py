@@ -662,9 +662,9 @@ BACKGROUND_MARKERS = frozenset(
 NETWORK_MARKER = "#!net"
 NETWORK_ASK_TOOLS = frozenset({"bash", "python"})
 NETWORK_ASK_REASON = (
-    "This command asks for the network. With your approval it runs with an exit "
-    "through the proxy, to the hosts on the server list only. Each network "
-    "command needs its own approval."
+    "This command asks for the network. Each network command needs its own "
+    "approval. In the command room it then runs with an exit through the proxy, "
+    "to the hosts on the server list only."
 )
 
 
