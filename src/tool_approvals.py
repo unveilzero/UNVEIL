@@ -194,19 +194,30 @@ class PendingToolApproval:
     browser_operation: BoundBrowserOperation | None = None
 
     def public_payload(self, *, reason: str | None = None) -> dict[str, Any]:
-        return {
-            "kind": "tool_approval",
-            "approval_id": self.approval_id,
-            # The browser already owns this chat id. Persisting it with the
-            # resolved card lets history-derived session grants remain bound to
-            # this exact chat and prevents inheritance by a forked session.
-            "session_id": self.session_id,
-            "question": "Allow this task to continue?",
-            "description": reason or (
-                "Untrusted context influenced this run, so continuing with "
-                "otherwise-gated actions needs your explicit approval."
-            ),
-            "options": [
+        deny = {
+            "label": "Deny",
+            "value": DENY_APPROVAL_DECISION,
+            "description": "Do not execute the proposed action.",
+        }
+        if is_network_ask(self.tool_name, self.content):
+            # The approval of a network command covers that command and
+            # nothing after it, so the card offers no wider choice.
+            question = "Allow this one command to use the network?"
+            options = [
+                {
+                    "label": "Allow this one command",
+                    "value": TASK_APPROVAL_DECISION,
+                    "description": (
+                        "Execute this command with the exit through the proxy. "
+                        "Each later network command asks again, and this approval "
+                        "covers no other action."
+                    ),
+                },
+                deny,
+            ]
+        else:
+            question = "Allow this task to continue?"
+            options = [
                 {
                     "label": "Allow for this task",
                     "value": TASK_APPROVAL_DECISION,
@@ -225,12 +236,21 @@ class PendingToolApproval:
                         "and sandbox restrictions still apply."
                     ),
                 },
-                {
-                    "label": "Deny",
-                    "value": DENY_APPROVAL_DECISION,
-                    "description": "Do not execute the proposed action.",
-                },
-            ],
+                deny,
+            ]
+        return {
+            "kind": "tool_approval",
+            "approval_id": self.approval_id,
+            # The browser already owns this chat id. Persisting it with the
+            # resolved card lets history-derived session grants remain bound to
+            # this exact chat and prevents inheritance by a forked session.
+            "session_id": self.session_id,
+            "question": question,
+            "description": reason or (
+                "Untrusted context influenced this run, so continuing with "
+                "otherwise-gated actions needs your explicit approval."
+            ),
+            "options": options,
             "action": {
                 "tool": self.tool_name,
                 # Show the complete sealed input so approval never hides
@@ -591,12 +611,17 @@ class ToolApprovalStore:
                 # a leaked/guessed opaque id cannot be used to invalidate
                 # another owner's pending action.
                 return None
+            normalized_decision = str(decision or "").strip().lower()
+            scope = scope_for_decision(normalized_decision)
+            one_command = is_network_ask(pending.tool_name, pending.content)
+            if one_command and allow_continuation and scope is ToolApprovalScope.CHAT_SESSION:
+                # The card of a network command has no chat-session choice.
+                # The approval stays and waits for a choice that the card has.
+                return None
             self._pending.pop(approval_key, None)
-        normalized_decision = str(decision or "").strip().lower()
-        scope = scope_for_decision(normalized_decision)
         if scope is None:
             return None
-        if not allow_continuation:
+        if one_command or not allow_continuation:
             return ExactToolApproval(
                 pending,
                 scope=ToolApprovalScope.SINGLE_ACTION,

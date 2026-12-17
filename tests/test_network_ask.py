@@ -90,12 +90,16 @@ def _authority(workspace, *tools):
                             tuple(OperationGrant(tool) for tool in tools))
 
 
-def _approve(authority, tool, content, *, armed=False):
+def _pending(authority, tool, content, *, armed=False):
     store = ToolApprovalStore()
-    pending = store.create(owner=authority.owner, session_id=authority.session_id, origin_run_id="run",
+    return store, store.create(owner=authority.owner, session_id=authority.session_id, origin_run_id="run",
         tool_name=tool, content=content, workspace=authority.workspace, request_authority=authority,
         external_untrusted_context_seen=armed, capabilities=capabilities_for_action(tool, content))
-    return pending, store.consume(pending.approval_id, decision="approve",
+
+
+def _approve(authority, tool, content, *, armed=False):
+    store, pending = _pending(authority, tool, content, armed=armed)
+    return pending, store.consume(pending.approval_id, decision="approve_task",
                                   owner=authority.owner, session_id=authority.session_id)
 
 
@@ -103,6 +107,34 @@ async def _dispatch(authority, tool, content, exact=None, security=None):
     return await tool_execution.execute_tool_block(ToolBlock(tool, content), owner=authority.owner,
         session_id=authority.session_id, workspace=authority.workspace, request_authority=authority,
         exact_approval=exact, security_context=security or ToolRunSecurityContext())
+
+
+def test_the_card_of_a_network_command_offers_that_one_command_only(tmp_path, stores):
+    authority = _authority(tmp_path, "bash")
+    _store, asked = _pending(authority, "bash", ASK)
+    card = asked.public_payload(reason=NETWORK_ASK_REASON)
+    assert card["question"] == "Allow this one command to use the network?"
+    assert [option["value"] for option in card["options"]] == ["approve_task", "deny"]
+    _store, plain = _pending(authority, "bash", "printf plain")
+    assert [option["value"] for option in plain.public_payload()["options"]] == ["approve_task", "approve", "deny"]
+
+
+def test_the_approval_of_a_network_command_covers_no_later_action(tmp_path, stores):
+    authority = _authority(tmp_path, "bash")
+    ids = {"owner": authority.owner, "session_id": authority.session_id}
+    store, asked = _pending(authority, "bash", ASK)
+    approved = store.consume(asked.approval_id, decision="approve_task", **ids)
+    assert approved.scope.value == "single_action" and not approved.allow_remaining_actions
+    # A chat has no chat-session approval for a network command. The approval stays for a choice of the card.
+    store, asked = _pending(authority, "bash", ASK)
+    assert store.consume(asked.approval_id, decision="approve", **ids) is None
+    assert store.consume(asked.approval_id, decision="approve_task", **ids).scope.value == "single_action"
+    # A caller with no chat keeps its one-use approval.
+    store, asked = _pending(authority, "bash", ASK)
+    once = store.consume(asked.approval_id, decision="approve", allow_continuation=False, **ids)
+    assert once.scope.value == "single_action" and not once.allow_remaining_actions
+    store, plain = _pending(authority, "bash", "printf plain")
+    assert store.consume(plain.approval_id, decision="approve_task", **ids).allow_remaining_actions
 
 
 @pytest.mark.parametrize("tools", [("bash",), ("get_workspace",)])
