@@ -73,7 +73,8 @@ bash deploy/cloud/check-box.sh
 
 A command gets the network only when it asks for it and a person approves
 that exact command. An agent asks with the line `#!net` at the top of the
-command. No setting and no approval for a full task covers the ask.
+command. No setting and no approval for a full task covers the ask. The
+approval covers that one command and no later action.
 
 An approved command still has no network of its own. It reaches the exit
 proxy, a third container, through one socket file. The proxy opens a
@@ -88,6 +89,15 @@ nano deploy/cloud/exit/hosts.txt
 Write one exact host name on each line. A change needs no restart. A host
 that takes uploads is a way out for data, so keep the list short.
 `check-box.sh` shows the list, tests the exit and prints the last records.
+
+The proxy stops a connection that does not start with a TLS hello for the
+listed host. In one hour, all commands together can send 8 MB and can make
+2,000 connections. After that the proxy refuses or stops each connection
+until the hour ends. When a connection ends, a second record gives the bytes
+that it sent and received.
+
+A server with a command room sends no command to a bridge of a client. Each
+command runs in the room.
 
 ## Public website
 
