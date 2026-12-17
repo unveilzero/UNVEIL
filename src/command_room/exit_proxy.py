@@ -13,6 +13,12 @@ is recorded before a byte of the command goes out; a decision that cannot be
 recorded is a refusal. The list is read for each connection, so a change to
 the file needs no restart. A line that is not an exact host name makes the
 list unusable, and each connection is then refused until the line is fixed.
+
+A connection must start with a TLS hello that names the listed host in the
+clear; the proxy stops each other connection before a byte reaches the host.
+In one window of ``WINDOW_SECONDS``, all commands together can send
+``SEND_LIMIT`` bytes and can make ``CONNECTION_LIMIT`` connections. When a
+connection ends, a second record gives the bytes that it sent and received.
 """
 
 import asyncio
@@ -30,12 +36,22 @@ MAX_TUNNELS = 32
 REQUEST_SECONDS = 10
 CONNECT_SECONDS = 10
 CLOSE_SECONDS = 5
+MAX_HELLO = 16384
+WINDOW_SECONDS = 3600
+SEND_LIMIT = 8 * 1024 * 1024
+SEND_LIMIT_REASON = "the send limit of the exit is used up for now"
+CONNECTION_LIMIT = 2000
+CONNECTION_LIMIT_REASON = "the connection limit of the exit is used up for now"
+NO_HELLO_REASON = "the connection does not start with a TLS hello that names its host"
+# TLS numbers: the handshake record, the client hello, and two of its extensions.
+_HANDSHAKE, _CLIENT_HELLO, _SERVER_NAME, _HIDDEN_HELLO = 22, 1, 0, 0xFE0D
 # Lower-case labels joined by dots, ending in a label that starts with a
 # letter. No wildcard and no address in numbers can match.
 _NAME = re.compile(
-    r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 )
 _tunnels = 0
+_window = {"start": None, "sent": 0, "connections": 0}
 
 
 class Refused(Exception):
@@ -51,7 +67,7 @@ def read_hosts(path: str) -> frozenset:
                 entry = line.strip().lower()
                 if not entry or entry.startswith("#"):
                     continue
-                if not _NAME.match(entry):
+                if not _NAME.fullmatch(entry):
                     raise Refused(f"line {number} of the host list is not an exact host name")
                 names.add(entry)
     except (OSError, UnicodeDecodeError):
@@ -74,12 +90,103 @@ def parse_target(head: bytes) -> tuple:
 
 
 def check_target(host: str, port: int, hosts: frozenset) -> None:
-    if not _NAME.match(host):
+    if not _NAME.fullmatch(host):
         raise Refused("the target is not an exact host name")
     if port != PORT:
         raise Refused(f"port {port} is not allowed for host {host}; only port {PORT}")
     if host not in hosts:
         raise Refused(f"host {host} is not on the host list")
+
+
+def _current() -> dict:
+    """The counts of the current window. A new window starts with no counts."""
+    now = time.monotonic()
+    if _window["start"] is None or now - _window["start"] >= WINDOW_SECONDS:
+        _window.update(start=now, sent=0, connections=0)
+    return _window
+
+
+def _send_room() -> int:
+    """The bytes that the commands can still send in the current window."""
+    return SEND_LIMIT - _current()["sent"]
+
+
+def _spend(count: int) -> bool:
+    """Take ``count`` bytes from the send limit. A count that does not fit ends the window's room."""
+    if count > _send_room():
+        _window["sent"] = SEND_LIMIT
+        return False
+    _window["sent"] += count
+    return True
+
+
+def _number(data: bytes, start: int, size: int) -> int:
+    if start + size > len(data):
+        raise ValueError("short")
+    return int.from_bytes(data[start:start + size], "big")
+
+
+def hello_name(record: bytes) -> str:
+    """The host name that a TLS client hello asks for. ``record`` is one whole TLS record."""
+    try:
+        if _number(record, 0, 1) != _HANDSHAKE or _number(record, 5, 1) != _CLIENT_HELLO:
+            raise ValueError("not a client hello")
+        if _number(record, 6, 3) != len(record) - 9:
+            raise ValueError("the hello does not fill one record")
+        at = 9 + 2 + 32                                # version and random
+        at += 1 + _number(record, at, 1)               # session id
+        at += 2 + _number(record, at, 2)               # cipher suites
+        at += 1 + _number(record, at, 1)               # compression methods
+        end = at + 2 + _number(record, at, 2)
+        at += 2
+        if end != len(record):
+            raise ValueError("data after the extensions")
+        names = []
+        while at < end:
+            kind, size = _number(record, at, 2), _number(record, at + 2, 2)
+            body = record[at + 4:at + 4 + size]
+            at += 4 + size
+            if at > end:
+                raise ValueError("short extension")
+            if kind == _HIDDEN_HELLO:
+                raise Refused("the connection hides the name of its host")
+            if kind == _SERVER_NAME:
+                # One list with one entry of the type host name.
+                if _number(body, 0, 2) != size - 2 or _number(body, 2, 1) != 0 or _number(body, 3, 2) != size - 5:
+                    raise ValueError("not one host name")
+                names.append(body[5:].decode("ascii").lower())
+        if len(names) != 1:
+            raise ValueError("no host name")
+        return names[0]
+    except (ValueError, UnicodeDecodeError):
+        raise Refused(NO_HELLO_REASON) from None
+
+
+async def _read_hello(reader) -> bytes:
+    """The first TLS record of a connection, whole."""
+    try:
+        head = await reader.readexactly(5)
+        size = int.from_bytes(head[3:], "big")
+        if head[0] != _HANDSHAKE or not 0 < size <= MAX_HELLO:
+            raise Refused(NO_HELLO_REASON)
+        return head + await reader.readexactly(size)
+    except asyncio.IncompleteReadError:
+        raise Refused(NO_HELLO_REASON) from None
+
+
+async def _checked_hello(reader, host: str) -> bytes:
+    """The hello of a connection to ``host``, taken from the send limit."""
+    try:
+        hello = await asyncio.wait_for(_read_hello(reader), REQUEST_SECONDS)
+    except asyncio.TimeoutError:
+        raise Refused(NO_HELLO_REASON) from None
+    name = hello_name(hello)
+    if name != host:
+        raise Refused(f"the connection is for {name}, not for the listed host {host}"
+                      if _NAME.fullmatch(name) else NO_HELLO_REASON)
+    if not _spend(len(hello)):
+        raise Refused(SEND_LIMIT_REASON)
+    return hello
 
 
 async def _lookup(host: str) -> list:
@@ -108,10 +215,10 @@ async def connect(host: str):
     raise Refused(f"host {host} did not accept the connection")
 
 
-def write_record(path: str, target: str, decision: str, reason: str = "") -> None:
+def write_record(path: str, target: str, decision: str, reason: str = "", **counts: int) -> None:
     line = json.dumps({
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "target": target[:300], "decision": decision, "reason": reason,
+        "target": target[:300], "decision": decision, "reason": reason, **counts,
     }, separators=(",", ":")) + "\n"
     handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
@@ -120,12 +227,17 @@ def write_record(path: str, target: str, decision: str, reason: str = "") -> Non
         os.close(handle)
 
 
-async def _pump(reader, writer) -> None:
+async def _pump(reader, writer, tunnel: dict, count: str) -> None:
+    """Copy until the source ends. Bytes that go out are taken from the send limit."""
     try:
         while True:
             chunk = await reader.read(65536)
             if not chunk:
                 return
+            if count == "sent" and not _spend(len(chunk)):
+                tunnel["stopped"] = SEND_LIMIT_REASON
+                return
+            tunnel[count] += len(chunk)
             writer.write(chunk)
             await writer.drain()
     except (ConnectionError, OSError):
@@ -152,6 +264,10 @@ async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
     _tunnels += 1
     try:
         try:
+            window = _current()
+            window["connections"] += 1
+            if window["connections"] > CONNECTION_LIMIT:
+                raise Refused(CONNECTION_LIMIT_REASON)
             if _tunnels > MAX_TUNNELS:
                 raise Refused("the exit is busy")
             try:
@@ -161,25 +277,44 @@ async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
             host, port = parse_target(head)
             target = f"{host}:{port}"
             check_target(host, port, read_hosts(hosts_path))
+            if _send_room() <= 0:
+                raise Refused(SEND_LIMIT_REASON)
             upstream_reader, upstream = await connect(host)
             try:
                 write_record(records_path, target, "allowed")
             except OSError:
                 raise Refused("the connection cannot be recorded") from None
         except Refused as refusal:
-            try:
-                write_record(records_path, target, "refused", str(refusal))
-            except OSError:
-                print("exit proxy: a refusal could not be recorded", flush=True)
+            # Only the first refusal over the connection limit gets a record,
+            # so the records stay small.
+            if _window["connections"] <= CONNECTION_LIMIT + 1:
+                try:
+                    write_record(records_path, target, "refused", str(refusal))
+                except OSError:
+                    print("exit proxy: a refusal could not be recorded", flush=True)
             await _answer(writer, f"403 exit proxy: {refusal}")
             return
-        await _answer(writer, "200 Connection established")
-        pumps = [asyncio.create_task(_pump(reader, upstream)),
-                 asyncio.create_task(_pump(upstream_reader, writer))]
-        await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
-        _done, late = await asyncio.wait(pumps, timeout=CLOSE_SECONDS)
-        for task in late:
-            task.cancel()
+        tunnel = {"sent": 0, "received": 0, "stopped": ""}
+        try:
+            await _answer(writer, "200 Connection established")
+            hello = await _checked_hello(reader, host)
+            tunnel["sent"] = len(hello)
+            upstream.write(hello)
+            await upstream.drain()
+            pumps = [asyncio.create_task(_pump(reader, upstream, tunnel, "sent")),
+                     asyncio.create_task(_pump(upstream_reader, writer, tunnel, "received"))]
+            await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            _done, late = await asyncio.wait(pumps, timeout=CLOSE_SECONDS)
+            for task in late:
+                task.cancel()
+        except Refused as stop:
+            tunnel["stopped"] = str(stop)
+        finally:
+            try:
+                write_record(records_path, target, "stopped" if tunnel["stopped"] else "closed",
+                             tunnel["stopped"], sent=tunnel["sent"], received=tunnel["received"])
+            except OSError:
+                print("exit proxy: the end of a connection could not be recorded", flush=True)
     except (ConnectionError, OSError):
         pass
     finally:

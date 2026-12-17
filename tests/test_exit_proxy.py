@@ -5,6 +5,7 @@ import asyncio
 import json
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,16 @@ class _Proxy:
 
     def lines(self):
         return [json.loads(line) for line in Path(self.records).read_text().splitlines()]
+
+
+def _hello(name: str, *extensions: bytes) -> bytes:
+    """A TLS client hello in one record that asks for ``name``."""
+    host = name.encode()
+    server_name = (len(host) + 3).to_bytes(2, "big") + b"\x00" + len(host).to_bytes(2, "big") + host
+    listed = b"\x00\x00" + len(server_name).to_bytes(2, "big") + server_name + b"".join(extensions)
+    body = b"\x03\x03" + bytes(32) + b"\x00" + b"\x00\x02\x13\x01" + b"\x01\x00" + len(listed).to_bytes(2, "big") + listed
+    message = b"\x01" + len(body).to_bytes(3, "big") + body
+    return b"\x16\x03\x01" + len(message).to_bytes(2, "big") + message
 
 
 def _connect(target: str) -> bytes:
@@ -147,45 +158,145 @@ async def test_a_name_that_leads_to_an_address_that_is_not_public_is_refused(box
         assert proxy.lines()[0]["decision"] == "refused"
 
 
-async def _echo_server():
+HELLO = _hello("files.example.org")
+
+
+def test_the_name_is_read_from_the_hello_of_a_real_client():
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = ssl.create_default_context().wrap_bio(incoming, outgoing, server_hostname="Files.Example.org")
+    with pytest.raises(ssl.SSLWantReadError):
+        client.do_handshake()
+    assert exit_proxy.hello_name(outgoing.read()) == "files.example.org"
+    assert exit_proxy.hello_name(HELLO) == "files.example.org"
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    """A stand-in for the listed host: it answers with what it got. ``got`` holds that data."""
+    monkeypatch.setitem(exit_proxy._window, "start", None)
+    got = []
+
     async def echo(reader, writer):
-        writer.write(b"upstream:" + await reader.read(5))
+        got.append(await reader.read(65536))
+        writer.write(b"upstream:" + got[-1])
         await writer.drain()
+        got.append(await reader.read())
         writer.close()
-    server = await asyncio.start_server(echo, "127.0.0.1", 0)
-    return server, server.sockets[0].getsockname()[1]
-
-
-async def test_a_listed_host_gets_a_tunnel_to_the_checked_address_and_one_record(box, monkeypatch):
-    server, port = await _echo_server()
-    opened = []
 
     async def open_local(address):
-        opened.append(address)
-        return await asyncio.open_connection("127.0.0.1", port)
+        got.append(address)
+        return await asyncio.open_connection("127.0.0.1", server.sockets[0].getsockname()[1])
 
+    async def start():
+        nonlocal server
+        server = await asyncio.start_server(echo, "127.0.0.1", 0)
+        return server
+
+    server = None
     _addresses(monkeypatch, [PUBLIC])
     monkeypatch.setattr(exit_proxy, "_open", open_local)
-    async with server, _Proxy(box) as proxy:
+    return start, got
+
+
+async def _records(proxy, count):
+    for _ in range(200):
+        if len(proxy.lines()) >= count:
+            break
+        await asyncio.sleep(0.01)
+    return proxy.lines()
+
+
+async def test_a_listed_host_gets_a_tunnel_to_the_checked_address_and_two_records(box, upstream):
+    start, got = upstream
+    async with await start(), _Proxy(box) as proxy:
         status, reader, writer = await proxy.ask(_connect("Files.Example.org:443"))
         assert status == "HTTP/1.1 200 Connection established"
-        writer.write(b"hello")
+        writer.write(HELLO)
         await writer.drain()
-        assert await reader.read() == b"upstream:hello"
-        assert opened == [PUBLIC]
-        (record,) = proxy.lines()
-        assert record["target"] == "files.example.org:443" and record["decision"] == "allowed"
+        assert await reader.readexactly(len(b"upstream:" + HELLO)) == b"upstream:" + HELLO
+        writer.write(b"more")
+        writer.write_eof()
+        assert await reader.read() == b""
+        assert got == [PUBLIC, HELLO, b"more"]
+        allowed, closed = await _records(proxy, 2)
+        assert allowed["target"] == "files.example.org:443" and allowed["decision"] == "allowed"
+        assert (closed["decision"], closed["sent"], closed["received"]) == (
+            "closed", len(HELLO) + 4, len(b"upstream:" + HELLO))
 
 
-async def test_a_connection_that_cannot_be_recorded_is_refused(box, monkeypatch):
-    server, port = await _echo_server()
+@pytest.mark.parametrize("first, reason", [
+    (_hello("other.example.org"), "the connection is for other.example.org, not for the listed host files.example.org"),
+    (_hello("files.example.org", b"\xfe\x0d\x00\x00"), "the connection hides the name of its host"),
+    (_hello("files.example.org", b"\x00\x00\x00\x00"), exit_proxy.NO_HELLO_REASON),
+    (_hello("files.example.org")[:-1], exit_proxy.NO_HELLO_REASON),
+    (_hello("files.example.org") + b"\x00", None),
+    (b"GET / HTTP/1.1\r\nHost: files.example.org\r\n\r\n", exit_proxy.NO_HELLO_REASON),
+    (b"\x16\x03\x01\xff\xff" + bytes(64), exit_proxy.NO_HELLO_REASON),
+    (b"", exit_proxy.NO_HELLO_REASON),
+])
+async def test_a_connection_that_does_not_name_the_listed_host_in_its_hello_sends_no_byte_to_a_host(box, upstream, first, reason):
+    start, got = upstream
+    async with await start(), _Proxy(box) as proxy:
+        status, reader, writer = await proxy.ask(_connect("files.example.org:443"))
+        assert status == "HTTP/1.1 200 Connection established"
+        writer.write(first)
+        writer.write_eof()
+        if reason is None:
+            # Data after a good hello is data of the tunnel.
+            assert (await reader.read()).startswith(b"upstream:")
+            return
+        assert await reader.read() == b""
+        _allowed, stopped = await _records(proxy, 2)
+        assert (stopped["decision"], stopped["reason"], stopped["received"]) == ("stopped", reason, 0)
+        assert got == [PUBLIC, b"", b""]
 
-    async def open_local(_address):
-        return await asyncio.open_connection("127.0.0.1", port)
 
-    _addresses(monkeypatch, [PUBLIC])
-    monkeypatch.setattr(exit_proxy, "_open", open_local)
-    async with server, _Proxy(box, records=box / "missing" / "records.jsonl") as proxy:
+async def test_the_send_limit_stops_a_tunnel_and_refuses_the_next_connection(box, upstream, monkeypatch):
+    start, got = upstream
+    monkeypatch.setattr(exit_proxy, "SEND_LIMIT", len(HELLO) + 10)
+    async with await start(), _Proxy(box) as proxy:
+        _status, reader, writer = await proxy.ask(_connect("files.example.org:443"))
+        writer.write(HELLO)
+        await writer.drain()
+        await reader.readexactly(len(b"upstream:" + HELLO))
+        writer.write(b"x" * 11)
+        await writer.drain()
+        assert await reader.read() == b""
+        assert got == [PUBLIC, HELLO, b""]
+        _allowed, stopped = await _records(proxy, 2)
+        assert (stopped["decision"], stopped["reason"], stopped["sent"]) == (
+            "stopped", exit_proxy.SEND_LIMIT_REASON, len(HELLO))
+        status, _reader, _writer = await proxy.ask(_connect("files.example.org:443"))
+        assert status == "HTTP/1.1 403 exit proxy: " + exit_proxy.SEND_LIMIT_REASON
+        # A new window gives the room back.
+        monkeypatch.setitem(exit_proxy._window, "start", None)
+        status, _reader, _writer = await proxy.ask(_connect("files.example.org:443"))
+        assert status == "HTTP/1.1 200 Connection established"
+
+
+async def test_the_connection_limit_refuses_each_next_connection_with_one_record(box, monkeypatch):
+    _no_lookup(monkeypatch)
+    monkeypatch.setitem(exit_proxy._window, "start", None)
+    monkeypatch.setattr(exit_proxy, "CONNECTION_LIMIT", 2)
+    async with _Proxy(box) as proxy:
+        for _ in range(2):
+            status, _reader, _writer = await proxy.ask(_connect("other.example.org:443"))
+            assert "is not on the host list" in status
+        for _ in range(3):
+            status, _reader, _writer = await proxy.ask(_connect("files.example.org:443"))
+            assert status == "HTTP/1.1 403 exit proxy: " + exit_proxy.CONNECTION_LIMIT_REASON
+        assert [record["reason"] for record in proxy.lines()][2:] == [exit_proxy.CONNECTION_LIMIT_REASON]
+
+
+@pytest.mark.parametrize("name", ["files.example.org\n", "files.example.org\r"])
+def test_a_host_name_with_a_line_end_is_not_an_exact_host_name(name):
+    with pytest.raises(exit_proxy.Refused, match="not an exact host name"):
+        exit_proxy.check_target(name, 443, frozenset({"files.example.org"}))
+
+
+async def test_a_connection_that_cannot_be_recorded_is_refused(box, upstream):
+    start, _got = upstream
+    async with await start(), _Proxy(box, records=box / "missing" / "records.jsonl") as proxy:
         status, reader, _writer = await proxy.ask(_connect("files.example.org:443"))
         assert "403" in status and "cannot be recorded" in status
         assert await reader.read() == b""
