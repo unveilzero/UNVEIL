@@ -149,6 +149,8 @@ def build_command(request: dict) -> tuple:
     if "exit" in request:
         if not exit_ready():
             raise ValueError("this room has no exit")
+        if timeout > wire.EXIT_MAX_SECONDS:
+            raise ValueError(f"a command with the exit runs for at most {wire.EXIT_MAX_SECONDS} seconds")
         args += ["--dir", "/run", "--dir", "/run/exit", "--ro-bind", EXIT_SOCKET, EXIT_SOCKET_MOUNT,
                  "--ro-bind", EXIT_RELAY, EXIT_RELAY_MOUNT]
         argv = [PYTHON, "-I", EXIT_RELAY_MOUNT, EXIT_SOCKET_MOUNT, "--", *argv]

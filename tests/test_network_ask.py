@@ -10,11 +10,13 @@ from src.agent_runtime import process_resources as resources
 from src.agent_runtime.authority import OperationGrant, RequestAuthority, bind_request_authority
 from src.tool_approvals import ToolApprovalStore
 from src.tool_capabilities import (
+    BACKGROUND_NETWORK_REASON,
     NETWORK_ASK_REASON,
     ResultIntegrity,
     ToolEffect,
     ToolRunSecurityContext,
     capabilities_for_action,
+    is_background_network_ask,
     is_network_ask,
     split_command_markers,
 )
@@ -220,6 +222,16 @@ async def test_an_approved_network_command_runs_with_the_exit_inside_a_bound_run
     assert replay.get("blocked") is True
 
 
+async def test_an_approved_network_command_needs_no_command_grant_inside_a_bound_run(exit_room, stores):
+    room_roots, _box = exit_room
+    authority = _authority(room_roots / "mine", "get_workspace")
+    _, exact = _approve(authority, "bash", "#!net\necho ran > proof.txt")
+    with bind_request_authority(authority):
+        _, result = await _dispatch(authority, "bash", "#!net\necho ran > proof.txt", exact)
+    assert result.get("exit_code") == 0, result
+    assert result["containment"]["network"] == "exit" and (room_roots / "mine" / "proof.txt").exists()
+
+
 async def test_a_child_agent_cannot_use_the_exit(exit_room, stores):
     room_roots, _box = exit_room
     child = replace(_authority(room_roots / "mine", "bash"), inherited=True)
@@ -273,14 +285,36 @@ def test_the_exit_scope_needs_the_claimed_approval_of_that_command(tmp_path, sto
             resources.require_exit_approval(replace(bound, exact_approval=None))
 
 
-def test_a_background_job_takes_the_network_value_of_its_sealed_scope(tmp_path, stores, monkeypatch):
-    seen = {}
+async def test_a_network_command_does_not_run_in_the_background(stores, monkeypatch):
+    def launched(*_args, **_kwargs):
+        raise AssertionError("no background launch for a network command")
 
-    def stop(launch, spec):
-        seen["network"], seen["scope"] = spec.network, launch.scope.network
-        raise RuntimeError("stop before the job starts")
+    monkeypatch.setattr(bg_jobs, "launch", launched)
+    command = "#!bg\n#!net\nprintf asked"
+    assert is_background_network_ask("bash", command) and is_background_network_ask("bash", "#!net\n#!bg\nprintf asked")
+    assert not is_background_network_ask("bash", ASK) and not is_background_network_ask("bash", "#!bg\nprintf plain")
+    authority = _authority(stores, "bash")
+    _pending, exact = _approve(authority, "bash", command)
+    _, result = await _dispatch(authority, "bash", command, exact)
+    assert (result["blocked"], result["error"], result["policy"]) == (True, BACKGROUND_NETWORK_REASON, "network_ask")
 
-    monkeypatch.setattr(resources, "validate_launch_spec", stop)
+
+@pytest.mark.parametrize("tool, command", [
+    ("bash", "curl -sS https://files.example.org/file"),
+    ("python", "import requests\nrequests.get('https://files.example.org/file')"),
+])
+async def test_the_download_rule_of_a_command_tool_leaves_a_network_command_to_the_exit_check(stores, tool, command):
+    from src.agent_tools.subprocess_tools import BashTool, PythonTool
+    run = {"bash": BashTool, "python": PythonTool}[tool]().execute
+    plain = await run(command, {})
+    assert "ad-hoc HTTP" in plain["error"]
+    # With no bound and approved launch, the exit check refuses the command.
+    asked = await run("#!net\n" + command, {})
+    assert asked["exit_code"] == 1 and "ad-hoc HTTP" not in asked["error"]
+    assert "no bound launch" in asked["error"]
+
+
+def test_a_background_launch_takes_no_scope_with_the_exit(tmp_path, stores, monkeypatch):
     monkeypatch.setattr(containment, "_store_path", lambda: tmp_path / "private" / "receipts.json")
     authority = _authority(stores, "bash")
     command = "#!bg\n#!net\nprintf asked"
@@ -288,8 +322,12 @@ def test_a_background_job_takes_the_network_value_of_its_sealed_scope(tmp_path, 
     assert exact.claim(owner="alice", session_id="thread", tool_name="bash", content=command,
                        workspace=authority.workspace)
     bound = replace(pending.process_operation, exact_approval=exact)
-    from src.agent_runtime.authority import bind_request_authority
     with bind_request_authority(authority), resources.bind_process_operation(bound):
-        with pytest.raises(RuntimeError, match="stop before the job starts"):
+        with pytest.raises(ValueError, match="A background launch has no network"):
             bg_jobs.launch("#!net\nprintf asked", session_id="thread", cwd=str(stores), env={})
-    assert seen == {"network": "exit", "scope": "exit"}
+
+
+def test_the_agent_is_told_the_rules_of_a_network_command():
+    from src.agent_loop import TOOL_SECTIONS
+    text = TOOL_SECTIONS["bash"]
+    assert "never use `#!bg` together with `#!net`" in text and "#!bg\n#!net" not in text

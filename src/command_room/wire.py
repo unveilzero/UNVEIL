@@ -7,6 +7,8 @@ OUT, ERR, EXIT, STDIN, STDIN_END, PONG = b"o", b"e", b"x", b"i", b"c", b"p"
 MAX_HEADER = 256 * 1024
 MAX_FRAME = 1024 * 1024
 DEFAULT_PORT = 7070
+# The longest run of a command that has the exit.
+EXIT_MAX_SECONDS = 600
 
 
 def frame(kind: bytes, payload: bytes = b"") -> bytes:

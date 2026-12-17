@@ -69,6 +69,60 @@ async def test_approved_ungranted_bash_runs_once(tmp_path):
     assert replay.get("blocked") is True, replay
 
 
+async def test_approved_ungranted_bash_runs_inside_a_bound_run(tmp_path):
+    # The chat binds the authority of the run before it dispatches a tool.
+    from src.agent_runtime.authority import bind_request_authority
+    authority = _authority(tmp_path, "get_workspace")
+    _, exact = _approve(authority, "bash", "printf approved-run")
+    with bind_request_authority(authority):
+        description, result = await _dispatch(authority, "bash", "printf approved-run", exact)
+        _, replay = await _dispatch(authority, "bash", "printf approved-run", exact)
+    assert result.get("exit_code") == 0, result
+    assert "approved-run" in str(result.get("output", "")) + description
+    assert replay.get("blocked") is True, replay
+
+
+async def test_inherited_authority_cannot_widen_inside_a_bound_run(tmp_path):
+    from dataclasses import replace
+    from src.agent_runtime.authority import bind_request_authority
+    parent = _authority(tmp_path, "get_workspace")
+    child = replace(parent, inherited=True)
+    _pending, exact = _approve(child, "bash", "printf approved-run")
+    with bind_request_authority(parent):
+        _, result = await _dispatch(child, "bash", "printf approved-run", exact)
+    assert result.get("blocked") is True
+    # An approval of the person does not serve a child agent of the same run.
+    _pending, exact = _approve(parent, "bash", "printf approved-run")
+    with bind_request_authority(parent):
+        _, result = await _dispatch(child, "bash", "printf approved-run", exact)
+    assert result.get("blocked") is True
+    # The same holds when the child is the active authority of a nested run.
+    _pending, exact = _approve(parent, "bash", "printf approved-run")
+    with bind_request_authority(parent), bind_request_authority(child) as nested:
+        _, result = await _dispatch(nested, "bash", "printf approved-run", exact)
+    assert result.get("blocked") is True
+
+
+def test_the_producer_check_admits_no_command_without_a_claim_and_no_restricted_command(tmp_path):
+    # The check at the producer stands alone.
+    from dataclasses import replace
+    from src.agent_runtime import process_resources as resources
+    from src.agent_runtime.authority import bind_request_authority
+    from src.agent_runtime.resources import ResourceIdentityError
+    parent = _authority(tmp_path, "get_workspace")
+    pending, exact = _approve(parent, "bash", "printf approved-run")
+    assert exact.claim(owner="alice", session_id="s", tool_name="bash", content="printf approved-run",
+                       workspace=parent.workspace)
+    claimed = replace(pending.process_operation, exact_approval=exact)
+    with bind_request_authority(parent):
+        resources.require_process_admission(claimed)
+        with pytest.raises(ResourceIdentityError):
+            resources.require_process_admission(pending.process_operation)
+    with bind_request_authority(replace(parent, block_all=True)):
+        with pytest.raises(ResourceIdentityError):
+            resources.require_process_admission(claimed)
+
+
 async def test_inherited_authority_still_cannot_widen_to_ungranted_bash(tmp_path):
     # A child (inherited) authority may only narrow its parent, so an approval
     # it proposes for an ungranted launch must stay unsealed and unrunnable.

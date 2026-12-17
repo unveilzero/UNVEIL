@@ -684,6 +684,9 @@ def agent_spec(
     Widening or narrowing it is a change to this module, reviewed as one.
     """
     overrides.pop("required", None)
+    if overrides.get("network") == NETWORK_EXIT:
+        from src.command_room import wire
+        wall_clock_s = min(wall_clock_s, wire.EXIT_MAX_SECONDS)
     return ContainmentSpec(
         workspace=workspace,
         env=env,
@@ -993,7 +996,11 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
         text = str(command or "")
         if not text.strip():
             raise ValueError("containment: empty command")
-        if grant.mechanism in ("bubblewrap", ROOM_MECHANISM):
+        if grant.mechanism == ROOM_MECHANISM:
+            # The home folder of a room command is its workspace. The shell
+            # reads no start file, so the command text is all that runs.
+            parts = ["/bin/bash", "--norc", "-c", text]
+        elif grant.mechanism == "bubblewrap":
             # The namespace brings its own /bin/bash via the read-only /usr.
             parts = ["/bin/bash", "-lc", text]
         else:

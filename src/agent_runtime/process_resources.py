@@ -377,7 +377,12 @@ def require_process_admission(bound):
     if authority is None or (authority.owner, authority.request_id, _thread(authority)) != (
             bound.owner, bound.request_id, bound.thread_id):
         raise ResourceIdentityError("Producer application authority changed")
-    if not authority.permits(bound.operation) and (authority.inherited or not _claimed_for(bound)):
+    # The authority that is active inside a tool run is a narrowed copy, so
+    # its narrowed mark does not tell a child agent from the run of the
+    # person. The dispatch gives the approval to the bound operation only
+    # under an authority that is not narrowed.
+    if authority.restricted(bound.operation) or (
+            not authority.permits(bound.operation) and not _claimed_for(bound)):
         raise ResourceIdentityError("Producer operation has no request admission or exact claim")
 
 

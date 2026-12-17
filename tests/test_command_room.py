@@ -73,6 +73,22 @@ def test_requests_are_validated_before_anything_runs(tmp_path, monkeypatch):
     # No proxy socket was given to this room, so it has no exit to give.
     with pytest.raises(ValueError, match="no exit"):
         server.build_command({**good, "exit": True})
+    # A command with the exit has a shorter time limit than a command with no network.
+    monkeypatch.setattr(server, "exit_ready", lambda: True)
+    longest = server.wire.EXIT_MAX_SECONDS
+    assert longest < server.MAX_SECONDS
+    assert server.build_command({**good, "exit": True, "timeout": longest})[2] == longest
+    with pytest.raises(ValueError, match=f"at most {longest} seconds"):
+        server.build_command({**good, "exit": True, "timeout": longest + 1})
+    assert server.build_command({**good, "timeout": longest + 1})[2] == longest + 1
+
+
+def test_the_app_asks_for_no_more_than_the_time_limit_of_the_exit(tmp_path):
+    from src.command_room import wire
+    limit = wire.EXIT_MAX_SECONDS
+    assert containment.agent_spec(str(tmp_path), {}, 3600, network=containment.NETWORK_EXIT).wall_clock_s == limit
+    assert containment.agent_spec(str(tmp_path), {}, 30, network=containment.NETWORK_EXIT).wall_clock_s == 30
+    assert containment.agent_spec(str(tmp_path), {}, 3600).wall_clock_s == 3600
 
 
 def test_a_link_out_of_the_workspaces_is_refused(tmp_path, monkeypatch):
@@ -379,6 +395,16 @@ async def test_the_app_prefers_the_room_and_runs_through_it(room):
     lines = result.stdout.splitlines()
     assert lines[0] == "from-room" and lines[1] == "/workspace" and lines[2] == "0"
     assert result.exit_code == 0 and not result.timed_out
+    containment.release(grant, grace_s=0)
+
+
+async def test_a_room_command_runs_no_start_file_of_its_workspace(room):
+    for name in (".bash_profile", ".bash_login", ".profile", ".bashrc"):
+        (room / "mine" / name).write_text("echo start-file-ran\n")
+    spec = containment.agent_spec(str(room / "mine"), {"PATH": os.environ.get("PATH", "")}, 20)
+    grant = containment.acquire(spec, owner="room-test")
+    result = await containment.run(grant, "echo only-the-command")
+    assert (result.stdout, result.exit_code) == ("only-the-command\n", 0)
     containment.release(grant, grace_s=0)
 
 

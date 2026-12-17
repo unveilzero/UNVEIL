@@ -69,9 +69,11 @@ from src.client_tool_contract import TUI_CLIENT_TOOL_NAMES
 from src.tool_capabilities import (
     ResultIntegrity,
     ToolRunSecurityContext,
+    background_network_refusal,
     blocked_tool_result,
     capabilities_for_action,
     capabilities_for_tool,
+    is_background_network_ask,
     messages_contain_external_untrusted_context,
     tool_result_is_successful,
     tool_result_should_arm_gate,
@@ -7901,13 +7903,12 @@ TOOL_SECTIONS = {
 Run any shell command. Output is returned to you. Use for: installing packages, checking files, git, system info, process management, etc.
 Do NOT use bash/curl for web lookup/search/latest/current requests when `web_search` or `web_fetch` is available.
 NEVER use bash to create or change files — no `>`/`>>` redirects, no heredocs (`cat > f << 'EOF'`), no `tee`, `sed -i`, `awk -i`, no `python -c` that writes. To CREATE a new file or deliberately provide its COMPLETE replacement use `write_file`; to change part of an existing file use `edit_file` or `apply_patch`. Never send a partial file to `write_file`, because it can discard unrelated existing code. Those tools show a diff and are the ONLY allowed way to write files. (bash is for read-only inspection: `ls`, `cat` to READ, `grep`, `git status`/`git diff`, builds, installs.)
-For LONG-running commands (package installs, pip/npm, ffmpeg, model downloads, training, builds — anything that may take more than ~20s), make the FIRST line `#!bg` to run it in the BACKGROUND. You get a job id back immediately and are automatically re-invoked with the full output when it finishes — so you never block the chat waiting. Example:
+For LONG-running commands that need no network (ffmpeg, training, builds — anything that may take more than ~20s), make the FIRST line `#!bg` to run it in the BACKGROUND. You get a job id back immediately and are automatically re-invoked with the full output when it finishes — so you never block the chat waiting. Example:
 ```bash
 #!bg
-#!net
-pip install openai-whisper
+ffmpeg -i input.mp4 output.webm
 ```
-NETWORK: a command has NO network. A command that must reach the internet (pip/npm install, git clone) needs the line `#!net` at its top (after `#!bg` when both are used). The user is then asked to approve that exact command, and it reaches only the hosts on the server's list; any other host is refused with an error that names it. Use `#!net` only when the task needs it.
+NETWORK: a command has NO network. A command that must reach the internet (pip/npm install, git clone, a download) needs the line `#!net` at its top. The user is then asked to approve that exact command, and it reaches only the hosts on the server's list; any other host is refused with an error that names it. A network command runs in the foreground for at most 10 minutes: never use `#!bg` together with `#!net`. Use `#!net` only when the task needs it.
 SANDBOX LIMITS: stdin/stdout are pipes, so there is NO interactive terminal — `input()`, `curses`, `termios`, `pygame`, and `tkinter` will all fail. Don't try to RUN interactive terminal games or GUI apps here — verify syntax (`python -c "import py_compile; py_compile.compile('x.py')"`) and tell the user to run it themselves in their own terminal. For anything the USER should play/use interactively (games, UIs, demos), prefer a single self-contained HTML file with `<canvas>` + inline JS — save it via `create_document` with language="html" and tell the user to hit the Run / Preview button (▶) in the document editor toolbar; it renders inline in a sandboxed iframe so the game is playable right there. Works from any machine that can reach the UNVEIL UI — no need to copy files out.
 NEVER pipe multi-line Python through `python -c "..."` — shell quoting eats real newlines and `\\n` arrives as literal backslash-n, which Python parses as a line-continuation error on line 1. To run multi-line code, either use the dedicated `python` tool block above, or save to a file first with a quoted HEREDOC (`cat > /tmp/x.py << 'EOF' ... EOF`) and then `python /tmp/x.py`.""",
 
@@ -33730,6 +33731,10 @@ async def stream_agent_loop(
                     "Tool blocked before approval by current policy: %s",
                     block.tool_type,
                 )
+            elif is_background_network_ask(block.tool_type, block.content):
+                # Refused before the approval card, so no person approves a
+                # command that the launch refuses.
+                desc, result = background_network_refusal(block.tool_type)
             elif not security_decision.allowed:
                 approval_document = (
                     active_document

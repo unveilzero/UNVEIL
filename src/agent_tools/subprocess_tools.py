@@ -16,6 +16,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 import httpx
 
 from src import containment
+from src.command_room import wire
 from src.constants import AGENT_ISOLATED_TMP_DIRNAME, MAX_OUTPUT_CHARS, WORKSPACE_MOUNT
 
 logger = logging.getLogger(__name__)
@@ -602,7 +603,7 @@ async def _run_owned_command(command, ctx: dict, *, tool: str, timeout: int, arg
                 "stdout": _truncate(result.stdout, MAX_OUTPUT_CHARS),
                 "stderr": _truncate(result.stderr, MAX_OUTPUT_CHARS)}
     if result.timed_out:
-        return {**common, "error": f"{tool}: timed out after {timeout}s; process tree terminated.{capture_note}",
+        return {**common, "error": f"{tool}: timed out after {spec.wall_clock_s}s; process tree terminated.{capture_note}",
                 "exit_code": 124, "timed_out": True, "stdout": _truncate(result.stdout, MAX_OUTPUT_CHARS),
                 "stderr": _truncate(result.stderr, MAX_OUTPUT_CHARS)}
     if tool == "python":
@@ -633,7 +634,10 @@ class BashTool:
                 "error": "bash: sudo/privilege escalation is unavailable in agent execution",
                 "exit_code": 1,
             }
-        if re.search(r"\b(?:curl|wget)\b[^\n]*https?://", content, re.IGNORECASE):
+        from src.tool_capabilities import is_network_ask
+        asks_network = is_network_ask("bash", content)
+        # A network command downloads through the exit, with its own approval.
+        if not asks_network and re.search(r"\b(?:curl|wget)\b[^\n]*https?://", content, re.IGNORECASE):
             return {
                 "error": (
                     "bash: ad-hoc HTTP downloads are disabled when native web tools are "
@@ -673,7 +677,9 @@ class BashTool:
         if "/tmp/" in content:
             isolated_tmp = _isolated_tmp_dir(agent_cwd())
             content = content.replace("/tmp/", isolated_tmp.rstrip("/") + "/")
-        return await _run_owned_command(content, ctx, tool="bash", timeout=DEFAULT_BASH_TIMEOUT)
+        # A network command cannot run in the background, so it gets the full time of the exit.
+        timeout = wire.EXIT_MAX_SECONDS if asks_network else DEFAULT_BASH_TIMEOUT
+        return await _run_owned_command(content, ctx, tool="bash", timeout=timeout)
 
 class HostShellTool:
     async def execute(self, content: str, ctx: dict) -> dict:
@@ -922,14 +928,16 @@ def _python_with_configured_import_paths(content: str, env: dict | None) -> str:
 class PythonTool:
     async def execute(self, content: str, ctx: dict) -> dict:
         from src.tool_execution import agent_cwd, _truncate
-        if re.search(
+        from src.tool_capabilities import is_network_ask
+        # A network command reaches the internet through the exit, with its own approval.
+        if not is_network_ask("python", content) and (re.search(
             r"\b(?:requests\.(?:get|post|put|delete|request)|urllib\.request(?:\.\w+)?|httpx\.(?:get|post|request))\s*\(",
             content,
             re.IGNORECASE,
         ) and re.search(r"https?://", content, re.IGNORECASE) or (
             re.search(r"[\"'](?:curl|wget)[\"']", content, re.IGNORECASE)
             and re.search(r"https?://", content, re.IGNORECASE)
-        ):
+        )):
             return {
                 "error": (
                     "python: ad-hoc HTTP access is disabled when native web tools are "

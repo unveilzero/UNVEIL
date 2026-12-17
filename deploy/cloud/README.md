@@ -96,6 +96,9 @@ listed host. In one hour, all commands together can send 8 MB and can make
 until the hour ends. When a connection ends, a second record gives the bytes
 that it sent and received.
 
+A network command runs for at most 10 minutes and never in the background.
+A command in the room reads no shell start file from its workspace.
+
 A server with a command room sends no command to a bridge of a client. Each
 command runs in the room.
 

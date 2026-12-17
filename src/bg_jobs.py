@@ -100,12 +100,14 @@ def launch(command: str, session_id: str, cwd: Optional[str] = None,
     authority = active_request_authority()
     if authority is None or (authority.owner, authority.request_id) != (launch_resource.owner, launch_resource.request_id):
         raise ValueError("Background launch authority changed")
+    from src import containment
+    if launch_resource.scope.network != containment.NETWORK_NONE:
+        raise ValueError("A background launch has no network")
     _JOBS_DIR.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex[:12]
     log_path = _JOBS_DIR / f"{job_id}.log"
     exit_path = _JOBS_DIR / f"{job_id}.exit"
 
-    from src import containment
     from src.agent_tools.subprocess_tools import _owned_spec, _replace_workspace_alias
     spec = _owned_spec(cwd or os.getcwd(), env, max_runtime_s, network=launch_resource.scope.network)
     validate_launch_spec(launch_resource, spec)

@@ -34,6 +34,8 @@ from src.tool_security import (
 from src.tool_capabilities import (
     ToolRunSecurityContext,
     blocked_tool_result,
+    background_network_refusal,
+    is_background_network_ask,
     is_network_ask,
     split_command_markers,
 )
@@ -1942,7 +1944,8 @@ async def execute_tool_block(
     token = _active_workspace.set(workspace or None)
     try:
         backend_operation.validate(client_runtime_context)
-        if process_operation is not None and approval_claimed:
+        # A narrowed authority carries no approval to the producer checks.
+        if process_operation is not None and approval_claimed and not authority.inherited:
             process_operation = replace(process_operation, exact_approval=exact_approval)
         if browser_operation is not None and approval_claimed:
             browser_operation = replace(browser_operation, exact_approval=exact_approval)
@@ -2207,6 +2210,8 @@ async def _execute_tool_block_impl(
     # isn't held open for a multi-minute install/ffmpeg/download. The always-on
     # monitor re-invokes the agent with the full output when the job finishes.
     if tool == "bash" and session_id and (backend is None or isinstance(backend.resource, NativeBackendResource)):
+        if is_background_network_ask(tool, content):
+            return background_network_refusal(tool)
         _is_bg, _network, _bg_cmd = split_command_markers(content)
         if _is_bg and _bg_cmd:
             from src import bg_jobs

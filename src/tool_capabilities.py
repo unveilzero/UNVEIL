@@ -661,6 +661,10 @@ BACKGROUND_MARKERS = frozenset(
     {"#!bg", "#bg", "# bg", "#background", "# background", "@background", "# @background"})
 NETWORK_MARKER = "#!net"
 NETWORK_ASK_TOOLS = frozenset({"bash", "python"})
+BACKGROUND_NETWORK_REASON = (
+    "A network command cannot run in the background. It was not executed. "
+    "Send it with no background marker."
+)
 NETWORK_ASK_REASON = (
     "This command asks for the network. Each network command needs its own "
     "approval. In the command room it then runs with an exit through the proxy, "
@@ -697,6 +701,17 @@ def is_network_ask(tool_name: Any, content: Any) -> bool:
     """Whether this call is a command that asks for the exit."""
     return (isinstance(tool_name, str) and tool_name in NETWORK_ASK_TOOLS
             and isinstance(content, str) and split_command_markers(content)[1])
+
+
+def is_background_network_ask(tool_name: Any, content: Any) -> bool:
+    """Whether this call asks for the exit and for a background run together."""
+    return bool(is_network_ask(tool_name, content) and split_command_markers(content)[0])
+
+
+def background_network_refusal(tool_name: Any) -> tuple[str, dict]:
+    """The result of a call that asks for the exit and for a background run together."""
+    return f"{tool_name}: BLOCKED", {
+        "error": BACKGROUND_NETWORK_REASON, "exit_code": 1, "blocked": True, "policy": "network_ask"}
 
 
 def capabilities_for_action(tool_name: Any, content: Any) -> ToolCapabilities:
