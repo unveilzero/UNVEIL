@@ -404,8 +404,16 @@ def require_exit_approval(bound):
     if asked and not sealed:
         raise ResourceIdentityError(
             "This command asks for the network, but it has no approved exit. It was not executed.")
-    if sealed and not (asked and _claimed_for(bound)):
+    if sealed and not (sealed_exit_hosts(bound) and _claimed_for(bound)):
         raise ResourceIdentityError("The exit needs an exact approval of this command. It was not executed.")
+
+
+def sealed_exit_hosts(bound):
+    """The host names of a launch that has the exit: the names in its sealed command. Empty with no exit."""
+    from src.tool_capabilities import network_ask_hosts
+    if bound.launch.scope.network != "exit":
+        return ()
+    return network_ask_hosts(bound.operation.tool, bound.operation.input)
 
 
 def guard_launch_workspace(root):

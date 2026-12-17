@@ -72,15 +72,23 @@ bash deploy/cloud/check-box.sh
 ## The exit for a network command
 
 A command gets the network only when it asks for it and a person approves
-that exact command. An agent asks with the line `#!net` at the top of the
-command. No setting and no approval for a full task covers the ask. The
-approval covers that one command and no later action.
+that exact command. An agent asks with a first line that starts with `#!net`
+and names 1 to 4 exact host names, for example
+`#!net pypi.org files.pythonhosted.org`. The approval card shows the host
+names. A request with no valid host name is refused before the card. No
+setting and no approval for a full task covers the ask. The approval covers
+that one command and no later action.
 
-An approved command still has no network of its own. It reaches the exit
-proxy, a third container, through one socket file. The proxy opens a
-connection only to a host name in `deploy/cloud/exit/hosts.txt`, on port 443,
-and writes a record of each connection that it opens or refuses. The list is
-empty after install, so no command gets out until you add a host:
+An approved command still has no network of its own. The room gives it a
+gate, a socket file for that one command. Each connection goes through the
+gate to the exit proxy, a third container, and starts with the number of the
+command and its host names. The command never gets the socket file of the
+proxy. The proxy opens a connection only to a host that the command named and
+that `deploy/cloud/exit/hosts.txt` holds, on port 443. It writes a record of
+each connection that it opens or refuses, with the number of the command.
+The output of the command shows the same number. One command can have 32
+connections open at one time. The list is empty after install, so no command
+gets out until you add a host:
 
 ```bash
 nano deploy/cloud/exit/hosts.txt

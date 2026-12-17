@@ -1,6 +1,6 @@
 """The app's side: hand one command to the room and relay its output.
 
-Used two ways. As a program (``python -I client.py --workspace … [--exit] -- argv…``)
+Used two ways. As a program (``python -I client.py --workspace … [--exit HOST]… -- argv…``)
 it stands in for the command itself: its output and exit code are the
 command's, and stopping it stops the command. As a module it offers ``ping``.
 It reads the room's address and secret from ``UNVEIL_ROOM_URL`` and
@@ -69,20 +69,16 @@ def ping(url: str, token: str, timeout: float = 2.0):
 
 
 def _parse(argv):
-    options = {"workspace": "", "timeout": 60, "readonly": [], "exit": False}
+    options = {"workspace": "", "timeout": 60, "readonly": [], "exit": []}
     index = 0
     while index < len(argv):
         item = argv[index]
         if item == "--":
             return options, argv[index + 1:]
-        if item == "--exit":
-            options["exit"] = True
-            index += 1
-            continue
-        if item in ("--workspace", "--timeout", "--readonly") and index + 1 < len(argv):
+        if item in ("--workspace", "--timeout", "--readonly", "--exit") and index + 1 < len(argv):
             value = argv[index + 1]
-            if item == "--readonly":
-                options["readonly"].append(value)
+            if item in ("--readonly", "--exit"):
+                options[item[2:]].append(value)
             elif item == "--timeout":
                 options["timeout"] = int(value)
             else:
@@ -123,7 +119,7 @@ def main(argv=None) -> int:
         sock.sendall(wire.header({
             "token": token, "workspace": options["workspace"], "argv": command, "env": env,
             "timeout": options["timeout"], "readonly": options["readonly"],
-            **({"exit": True} if options["exit"] else {}),
+            **({"exit": options["exit"]} if options["exit"] else {}),
         }))
     except (OSError, ValueError) as error:
         sys.stderr.write(f"command room: could not send the command ({error}); not executed\n")

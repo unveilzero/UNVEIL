@@ -1,11 +1,12 @@
 """The relay inside the private space of a command that has an approved exit.
 
 The room runs it as ``python -I exit_relay.py SOCKET -- argv…``. That space has
-no network. The relay listens on the loopback address there, hands each
-connection to the socket file of the exit proxy, and starts the command with
-the proxy settings that point to itself. Its exit code is the command's. The
-relay decides nothing: the proxy accepts or refuses each connection, and a
-refusal is copied to the error output of the command.
+no network. ``SOCKET`` is the gate that the room made for this one command.
+The relay listens on the loopback address there, hands each connection to the
+gate, and starts the command with the proxy settings that point to itself.
+Its exit code is the command's. The relay decides nothing: the proxy accepts
+or refuses each connection, and each answer that is not a tunnel is copied to
+the error output of the command.
 """
 
 import os
@@ -14,7 +15,8 @@ import subprocess
 import sys
 import threading
 
-REFUSAL = b"HTTP/1.1 403 exit proxy: "
+# An answer of the exit that is not a tunnel: a status number, then this text.
+NO_TUNNEL = b" exit proxy: "
 UNREACHABLE = b"HTTP/1.1 502 exit proxy: the proxy did not answer\r\nContent-Length: 0\r\n\r\n"
 
 
@@ -40,8 +42,9 @@ def _copy(source, target, first=None) -> None:
 
 
 def _refusal(data: bytes) -> None:
-    if data.startswith(REFUSAL):
-        _report(data.split(b"\r\n", 1)[0])
+    status = data.split(b"\r\n", 1)[0]
+    if status.startswith(b"HTTP/1.1 ") and status[12:].startswith(NO_TUNNEL):
+        _report(status)
 
 
 def _serve(client, socket_path: str) -> None:

@@ -508,11 +508,12 @@ def _wrap_workspace_namespace(
 
 
 def _owned_spec(cwd: str, env: Optional[dict], timeout: int, readonly_extra: tuple = (),
-                network: str = containment.NETWORK_NONE) -> containment.ContainmentSpec:
+                network: str = containment.NETWORK_NONE, exit_hosts: tuple = ()) -> containment.ContainmentSpec:
     """Server-defined boundary shared by the native execution tools.
 
-    ``network`` is the value of the sealed launch scope of the command. A
-    caller never takes it from the text of the command.
+    ``network`` is the value of the sealed launch scope of the command, and
+    ``exit_hosts`` are the host names in the sealed command of that launch. A
+    caller never takes either from the text that a tool was given.
     """
     readonly = []
     for prefix in (sys.prefix, sys.base_prefix):
@@ -525,7 +526,7 @@ def _owned_spec(cwd: str, env: Optional[dict], timeout: int, readonly_extra: tup
     return containment.agent_spec(
         cwd, clean_env, timeout,
         readonly_extra=tuple(dict.fromkeys([*readonly, *readonly_extra])),
-        network=network,
+        network=network, exit_hosts=exit_hosts,
     )
 
 
@@ -537,7 +538,8 @@ async def _run_owned_command(command, ctx: dict, *, tool: str, timeout: int, arg
     launch = None
     result = None
     try:
-        from src.agent_runtime.process_resources import require_launch, publish_launch, validate_launch_spec
+        from src.agent_runtime.process_resources import (
+            active_process_operation, publish_launch, require_launch, sealed_exit_hosts, validate_launch_spec)
         from src.agent_runtime.authority import active_request_authority
         launch = require_launch(tool, cwd=agent_cwd())
         authority = active_request_authority()
@@ -545,7 +547,8 @@ async def _run_owned_command(command, ctx: dict, *, tool: str, timeout: int, arg
                 authority.owner, authority.session_id):
             raise ValueError("Native producer owner or session changed")
         spec = _owned_spec(agent_cwd(), ctx.get("subproc_env"), timeout, readonly_extra,
-                           network=launch.scope.network)
+                           network=launch.scope.network,
+                           exit_hosts=sealed_exit_hosts(active_process_operation()))
         validate_launch_spec(launch, spec)
         grant = containment.acquire(
             spec,

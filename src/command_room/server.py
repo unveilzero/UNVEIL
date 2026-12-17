@@ -13,11 +13,13 @@ import asyncio
 import hmac
 import json
 import os
+import secrets
 import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,10 +35,18 @@ ROOTS = tuple(
 )
 MAX_SECONDS = 3600
 WORKSPACE_MOUNT = "/workspace"
-# The exit: a command that asks for it gets the proxy socket and a relay to it,
-# in the same private space with no network. Nothing else is added.
+# The exit: a command that names its hosts gets a gate and a relay to it, in
+# the same private space with no network. The gate is a socket file that the
+# room makes for that one command. The command never gets the socket file of
+# the proxy. Nothing else is added.
 EXIT_SOCKET = os.environ.get("UNVEIL_ROOM_EXIT_SOCKET", "")
 EXIT_SOCKET_MOUNT = "/run/exit/proxy.sock"
+GATE_CLOSE_SECONDS = 5
+# The most connections that one command can have open through its gate.
+GATE_MAX_CONNECTIONS = 32
+GATE_ANSWER = "HTTP/1.1 {} exit proxy: {}\r\nContent-Length: 0\r\n\r\n"
+NO_PROXY = GATE_ANSWER.format(502, "the proxy did not answer the room").encode()
+GATE_FULL = GATE_ANSWER.format(403, f"a command has at most {GATE_MAX_CONNECTIONS} open connections").encode()
 EXIT_RELAY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "exit_relay.py")
 EXIT_RELAY_MOUNT = "/run/exit/exit_relay.py"
 PYTHON = os.path.realpath(sys.executable)
@@ -107,12 +117,15 @@ def _dir_chain(path: str) -> list:
     return args
 
 
-def build_command(request: dict) -> tuple:
-    """Validate a request and return (argv, env, timeout). Raises ValueError."""
+def build_command(request: dict, gate: str = "") -> tuple:
+    """Validate a request and return (argv, env, timeout, hosts). Raises ValueError.
+
+    ``hosts`` are the host names of a request that asks for the exit, and
+    ``gate`` is the path where the room opens the gate of that command.
+    """
     if "network" in request:
         raise ValueError("network is not a request field; every command runs with no network")
-    if "exit" in request and request["exit"] is not True:
-        raise ValueError("exit must be true when it is given")
+    hosts = wire.checked_hosts(request["exit"]) if "exit" in request else ()
     workspace = request.get("workspace")
     if not isinstance(workspace, str) or not os.path.isabs(workspace):
         raise ValueError("workspace must be an absolute path")
@@ -146,16 +159,107 @@ def build_command(request: dict) -> tuple:
     args += ["--dir", WORKSPACE_MOUNT, "--bind", real, WORKSPACE_MOUNT]
     if real != WORKSPACE_MOUNT and not _inside(real, ("/usr", "/etc", "/tmp", "/dev", "/proc")):
         args += _dir_chain(real) + ["--dir", real, "--bind", real, real]
-    if "exit" in request:
+    if hosts:
         if not exit_ready():
             raise ValueError("this room has no exit")
+        if not gate:
+            raise ValueError("a command with the exit needs the path of its gate")
         if timeout > wire.EXIT_MAX_SECONDS:
             raise ValueError(f"a command with the exit runs for at most {wire.EXIT_MAX_SECONDS} seconds")
-        args += ["--dir", "/run", "--dir", "/run/exit", "--ro-bind", EXIT_SOCKET, EXIT_SOCKET_MOUNT,
+        args += ["--dir", "/run", "--dir", "/run/exit", "--ro-bind", gate, EXIT_SOCKET_MOUNT,
                  "--ro-bind", EXIT_RELAY, EXIT_RELAY_MOUNT]
         argv = [PYTHON, "-I", EXIT_RELAY_MOUNT, EXIT_SOCKET_MOUNT, "--", *argv]
     args += ["--chdir", WORKSPACE_MOUNT]
-    return args + argv, env, timeout
+    return args + argv, env, timeout, hosts
+
+
+async def _copy(reader, writer) -> bool:
+    """Copy until the source ends, then end the write side of the target.
+
+    Returns whether the source ended its side and left the other side open.
+    """
+    try:
+        while True:
+            chunk = await reader.read(65536)
+            if not chunk:
+                break
+            writer.write(chunk)
+            await writer.drain()
+        writer.write_eof()
+        return True
+    except ConnectionError:
+        # One side closed the full connection.
+        return False
+    except OSError as error:
+        print(f"command room: a connection of a gate stopped ({error})", flush=True)
+        return False
+
+
+async def _answer(writer, answer: bytes) -> None:
+    """Give a connection the answer of the gate and close it."""
+    try:
+        writer.write(answer)
+        await writer.drain()
+    except ConnectionError:
+        # The command closed the connection before the answer.
+        pass
+    await wire.close_stream(writer)
+
+
+async def _gate(reader, writer, first_line: bytes) -> None:
+    """One connection of a command with the exit: the first line, then the bytes both ways.
+
+    The gate decides nothing about a host. The first line tells the proxy the
+    number of the command and its host names, and the proxy accepts or refuses.
+    """
+    try:
+        proxy_reader, proxy = await asyncio.open_unix_connection(EXIT_SOCKET)
+    except OSError as error:
+        print(f"command room: the exit proxy did not answer ({error})", flush=True)
+        await _answer(writer, NO_PROXY)
+        return
+    # The first line goes out before any byte of the command.
+    proxy.write(first_line)
+    outward = asyncio.create_task(_copy(reader, proxy))
+    inward = asyncio.create_task(_copy(proxy_reader, writer))
+    try:
+        await asyncio.wait({outward, inward}, return_when=asyncio.FIRST_COMPLETED)
+        if not inward.done() and outward.result():
+            # The command ended its side only. The proxy gets a short time to end the other side.
+            await asyncio.wait({inward}, timeout=GATE_CLOSE_SECONDS)
+    finally:
+        outward.cancel()
+        inward.cancel()
+        await wire.close_stream(proxy)
+        await wire.close_stream(writer)
+
+
+async def open_gate(path: str, number: str, hosts: tuple):
+    """Open the gate of one command at ``path``. Each connection to it reaches the proxy with the first line.
+
+    Returns the function that closes the gate and each open connection of it.
+    """
+    first_line = wire.scope_line(number, hosts)
+    open_connections = set()
+
+    async def accept(reader, writer):
+        if len(open_connections) >= GATE_MAX_CONNECTIONS:
+            await _answer(writer, GATE_FULL)
+            return
+        open_connections.add(writer)
+        try:
+            await _gate(reader, writer, first_line)
+        finally:
+            open_connections.discard(writer)
+
+    server = await asyncio.start_unix_server(accept, path)
+
+    def close_gate():
+        server.close()
+        for writer in list(open_connections):
+            writer.close()
+
+    return close_gate
 
 
 async def _read_exact(reader, count: int) -> bytes:
@@ -205,7 +309,8 @@ async def _finish(writer, code: int, message: str = "", timed_out: bool = False)
 
 
 async def handle(reader, writer) -> None:
-    proc = None
+    proc = close_gate = None
+    gate_folder = ""
     try:
         length = wire.parse_length(await asyncio.wait_for(_read_exact(reader, 4), 10), wire.MAX_HEADER)
         request = json.loads(await asyncio.wait_for(_read_exact(reader, length), 10))
@@ -221,15 +326,28 @@ async def handle(reader, writer) -> None:
         if not _proc_mode:
             await _finish(writer, 125, "this container cannot build a room; command not executed")
             return
+        gate_path = ""
         try:
-            argv, env, timeout = build_command(request)
-        except ValueError as error:
+            if "exit" in request:
+                gate_folder = tempfile.mkdtemp(prefix="unveil-gate-")
+                gate_path = os.path.join(gate_folder, "gate.sock")
+            argv, env, timeout, hosts = build_command(request, gate_path)
+        except (ValueError, OSError) as error:
             await _finish(writer, 125, f"{error}; command not executed")
             return
         if _jobs.locked():
             await _finish(writer, 125, "busy; command not executed")
             return
         async with _jobs:
+            if hosts:
+                number = secrets.token_hex(6)
+                try:
+                    close_gate = await open_gate(gate_path, number, hosts)
+                except OSError as error:
+                    await _finish(writer, 125, f"the gate of this command did not open ({error}); command not executed")
+                    return
+                writer.write(wire.frame(wire.ERR, (
+                    f"command room: the number of this command in the exit records is {number}\n").encode()))
             proc = await asyncio.create_subprocess_exec(
                 *argv, env=env, cwd=os.path.realpath(request["workspace"]),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -259,13 +377,18 @@ async def handle(reader, writer) -> None:
     except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, ValueError, OSError):
         pass
     finally:
-        if proc is not None and proc.returncode is None:
-            _kill(proc)
         try:
-            writer.close()
-            await writer.wait_closed()
-        except (ConnectionError, OSError):
-            pass
+            if proc is not None and proc.returncode is None:
+                _kill(proc)
+            if close_gate is not None:
+                # The connections of the command end with the command.
+                close_gate()
+            if gate_folder:
+                shutil.rmtree(gate_folder)
+        except OSError as error:
+            print(f"command room: the gate of a command was not removed ({error})", flush=True)
+        finally:
+            await wire.close_stream(writer)
 
 
 async def serve() -> None:

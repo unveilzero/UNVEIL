@@ -1,4 +1,5 @@
-"""The exit proxy: listed host names on port 443 only, and a record of each connection.
+"""The exit proxy: host names that the command named and the list holds, on port 443 only,
+and a record of each connection.
 The relay: the loopback end of the proxy inside the private space of a command."""
 
 import asyncio
@@ -14,10 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from src.command_room import exit_proxy
+from src.command_room import exit_proxy, wire
 
 PUBLIC = "93.184.216.34"
 RELAY = Path(exit_proxy.__file__).with_name("exit_relay.py")
+# The first line that the room writes for the test command, and the names in it.
+NUMBER = "0123456789ab"
+NAMED = ("files.example.org", "other.example.org", "sub.files.example.org")
+SCOPE = wire.scope_line(NUMBER, NAMED)
 
 
 @pytest.fixture
@@ -47,9 +52,9 @@ class _Proxy:
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
 
-    async def ask(self, request: bytes):
+    async def ask(self, request: bytes, scope: bytes = SCOPE):
         reader, writer = await asyncio.open_unix_connection(self.socket)
-        writer.write(request)
+        writer.write(scope + request)
         await writer.drain()
         head = await reader.readuntil(b"\r\n\r\n")
         return head.split(b"\r\n", 1)[0].decode(), reader, writer
@@ -127,6 +132,60 @@ async def test_a_target_outside_the_rules_is_refused_and_recorded(box, monkeypat
         assert await reader.read() == b""
         (record,) = proxy.lines()
         assert record["decision"] == "refused" and reason in record["reason"]
+        assert record["command"] == NUMBER
+
+
+@pytest.mark.parametrize("names", [
+    ["files.example.org"], ("files.example.org", "packages.example.org"), ["a.example.org", "b.example.org", "c.example.org", "d.example.org"],
+])
+def test_the_first_line_carries_the_number_and_the_host_names_of_a_command(names):
+    assert wire.parse_scope_line(wire.scope_line(NUMBER, names)) == (NUMBER, tuple(names))
+
+
+@pytest.mark.parametrize("names", [
+    [], ["a.example.org", "b.example.org", "c.example.org", "d.example.org", "e.example.org"],
+    ["files.example.org", "files.example.org"], ["*.example.org"], ["93.184.216.34"], ["files.example.org:443"],
+    ["Files.Example.org"], ["files.example.org,other.example.org"], ["files.example.org "], [5], "files.example.org", None, True,
+    [["files.example.org"]], [{}],
+])
+def test_the_exit_takes_one_to_four_different_exact_host_names(names):
+    with pytest.raises(ValueError, match="1 to 4 different exact host names"):
+        wire.checked_hosts(names)
+    with pytest.raises(ValueError):
+        wire.scope_line(NUMBER, names)
+
+
+@pytest.mark.parametrize("scope", [
+    b"",
+    b"UNVEIL-EXIT 0123456789ab\r\n",
+    b"UNVEIL-EXIT 0123456789AB files.example.org\r\n",
+    b"UNVEIL-EXIT 123 files.example.org\r\n",
+    b"UNVEIL-EXIT 0123456789ab *.example.org\r\n",
+    b"UNVEIL-EXIT 0123456789ab files.example.org,files.example.org\r\n",
+    b"UNVEIL-EXIT 0123456789ab a.example.org,b.example.org,c.example.org,d.example.org,e.example.org\r\n",
+    b"UNVEIL-EXIT 0123456789ab files.example.org extra\r\n",
+    b"OTHER 0123456789ab files.example.org\r\n",
+    b"\xff\xfe\r\n",
+])
+async def test_a_connection_with_no_first_line_of_the_room_is_refused_and_recorded(box, monkeypatch, scope):
+    _no_lookup(monkeypatch)
+    async with _Proxy(box) as proxy:
+        status, reader, _writer = await proxy.ask(_connect("files.example.org:443"), scope)
+        assert status == "HTTP/1.1 403 exit proxy: the connection has no command scope"
+        assert await reader.read() == b""
+        (record,) = proxy.lines()
+        assert (record["decision"], record["command"], record["target"]) == ("refused", "", "")
+
+
+async def test_a_listed_host_that_the_command_did_not_name_is_refused_and_recorded(box, monkeypatch):
+    _no_lookup(monkeypatch)
+    async with _Proxy(box) as proxy:
+        scope = wire.scope_line(NUMBER, ("packages.example.org",))
+        status, reader, _writer = await proxy.ask(_connect("files.example.org:443"), scope)
+        assert status == "HTTP/1.1 403 exit proxy: host files.example.org is not a host that this command named"
+        assert await reader.read() == b""
+        (record,) = proxy.lines()
+        assert (record["decision"], record["command"], record["target"]) == ("refused", NUMBER, "files.example.org:443")
 
 
 async def test_an_empty_list_refuses_each_connection(box, monkeypatch):
@@ -220,6 +279,7 @@ async def test_a_listed_host_gets_a_tunnel_to_the_checked_address_and_two_record
         assert got == [PUBLIC, HELLO, b"more"]
         allowed, closed = await _records(proxy, 2)
         assert allowed["target"] == "files.example.org:443" and allowed["decision"] == "allowed"
+        assert allowed["command"] == closed["command"] == NUMBER
         assert (closed["decision"], closed["sent"], closed["received"]) == (
             "closed", len(HELLO) + 4, len(b"upstream:" + HELLO))
 
@@ -285,13 +345,14 @@ async def test_the_connection_limit_refuses_each_next_connection_with_one_record
         for _ in range(3):
             status, _reader, _writer = await proxy.ask(_connect("files.example.org:443"))
             assert status == "HTTP/1.1 403 exit proxy: " + exit_proxy.CONNECTION_LIMIT_REASON
-        assert [record["reason"] for record in proxy.lines()][2:] == [exit_proxy.CONNECTION_LIMIT_REASON]
+        (over,) = proxy.lines()[2:]
+        assert (over["reason"], over["command"]) == (exit_proxy.CONNECTION_LIMIT_REASON, NUMBER)
 
 
 @pytest.mark.parametrize("name", ["files.example.org\n", "files.example.org\r"])
 def test_a_host_name_with_a_line_end_is_not_an_exact_host_name(name):
     with pytest.raises(exit_proxy.Refused, match="not an exact host name"):
-        exit_proxy.check_target(name, 443, frozenset({"files.example.org"}))
+        exit_proxy.check_target(name, 443, ("files.example.org",), frozenset({"files.example.org"}))
 
 
 async def test_a_connection_that_cannot_be_recorded_is_refused(box, upstream):
@@ -344,6 +405,20 @@ def test_the_relay_copies_a_refusal_to_the_error_output(box):
     done = _run_relay(box, b"HTTP/1.1 403 exit proxy: host files.example.org is not on the host list\r\n\r\n", _TALK)
     assert done.stdout == b"HTTP/1.1 403 exit proxy: host files.example.org is not on the host list\n"
     assert done.stderr == b"exit proxy: host files.example.org is not on the host list\n"
+
+
+def test_the_relay_copies_each_answer_that_is_not_a_tunnel_to_the_error_output(box):
+    done = _run_relay(box, b"HTTP/1.1 502 exit proxy: the proxy did not answer the room\r\n\r\n", _TALK)
+    assert done.stdout == b"HTTP/1.1 502 exit proxy: the proxy did not answer the room\n"
+    assert done.stderr == b"exit proxy: the proxy did not answer the room\n"
+
+
+def test_the_server_check_script_looks_for_the_refusal_texts_of_the_proxy():
+    script = (Path(exit_proxy.__file__).parents[2] / "deploy" / "cloud" / "check-box.sh").read_text()
+    for host, word in (("named.example.org", "{named}"), ("other.example.org", "{other}")):
+        with pytest.raises(exit_proxy.Refused) as refusal:
+            exit_proxy.check_target(host, 443, ("named.example.org",), frozenset())
+        assert f"403 exit proxy: {refusal.value}".replace(host, word) in script
 
 
 def test_the_relay_says_when_the_proxy_does_not_answer(box):

@@ -24,7 +24,7 @@ from src.tool_approval_scopes import (
     ToolApprovalScope,
     scope_for_decision,
 )
-from src.tool_capabilities import ToolCapabilities, capabilities_for_action, is_network_ask
+from src.tool_capabilities import ToolCapabilities, capabilities_for_action, is_network_ask, network_ask_hosts
 from src.agent_runtime.authority import RequestAuthority
 
 if TYPE_CHECKING:
@@ -202,15 +202,18 @@ class PendingToolApproval:
         if is_network_ask(self.tool_name, self.content):
             # The approval of a network command covers that command and
             # nothing after it, so the card offers no wider choice.
-            question = "Allow this one command to use the network?"
+            # Only names that passed the exact host name rule are shown.
+            hosts = " and ".join(network_ask_hosts(self.tool_name, self.content))
+            question = f"Allow this one command to use the network, to reach {hosts}?"
             options = [
                 {
                     "label": "Allow this one command",
                     "value": TASK_APPROVAL_DECISION,
                     "description": (
-                        "Execute this command with the exit through the proxy. "
-                        "Each later network command asks again, and this approval "
-                        "covers no other action."
+                        "Execute this command with the exit through the proxy. It "
+                        "reaches only the hosts that it names and that the server "
+                        "list holds. Each later network command asks again, and "
+                        "this approval covers no other action."
                     ),
                 },
                 deny,
@@ -455,10 +458,12 @@ class ToolApprovalStore:
                     if len(roots) == 1:
                         process_authority = replace(
                             request_authority, launch_scopes=(seal_launch_scope(backend, roots[0]),))
-                if is_network_ask(operation.tool, operation.input) and not request_authority.inherited:
+                if network_ask_hosts(operation.tool, operation.input) and not request_authority.inherited:
                     # The exit is sealed into the launch scope of this one
                     # proposal. The request authority itself is not widened.
-                    # An approval under a narrowed authority gets no exit.
+                    # An approval under a narrowed authority gets no exit, and
+                    # neither does a command that names no valid host. The host
+                    # names are part of the sealed command.
                     process_authority = replace(process_authority, launch_scopes=tuple(
                         replace(scope, network="exit") if scope.backend == backend else scope
                         for scope in process_authority.launch_scopes))

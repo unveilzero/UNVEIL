@@ -16,6 +16,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
+from src.command_room import wire
 from src.tool_approval_scopes import CHAT_SESSION_APPROVAL_CONTEXT_MARKER
 from src.tool_security import BUILTIN_EMAIL_TOOLS, is_public_blocked_tool
 
@@ -665,53 +666,92 @@ BACKGROUND_NETWORK_REASON = (
     "A network command cannot run in the background. It was not executed. "
     "Send it with no background marker."
 )
+NETWORK_HOSTS_REASON = (
+    "A network command must name its hosts on the marker line, for example "
+    f"`{NETWORK_MARKER} pypi.org files.pythonhosted.org`: 1 to {wire.MAX_EXIT_HOSTS} different exact "
+    "host names, with no wildcard, no address in numbers and no port. It was not executed."
+)
 NETWORK_ASK_REASON = (
     "This command asks for the network. Each network command needs its own "
     "approval. In the command room it then runs with an exit through the proxy, "
-    "to the hosts on the server list only."
+    "to the hosts that it names and that the server list holds."
 )
 
 
-def split_command_markers(content: str) -> tuple[bool, bool, str]:
-    """(background, network, command) from the marker lines that open a command.
+def _command_markers(content: str) -> tuple[bool, list[str] | None, str]:
+    """(background, words after the network marker or None, command) from the marker lines that open a command.
 
     The markers are the first non-empty lines, in any order. A background
-    marker is taken out of the command. The network marker stays in it: it is
-    a comment to the shell and to Python, and the sealed command keeps it.
+    marker is taken out of the command. The network marker line stays in it:
+    it is a comment to the shell and to Python, and the sealed command keeps
+    it with the host names that follow the marker.
     """
     lines = content.split("\n")
-    background = network = False
+    background = False
+    named = None
     index = 0
     while index < len(lines):
-        word = lines[index].strip().lower()
-        if not word:
+        line = lines[index].strip().lower()
+        if not line:
             index += 1
-        elif word in BACKGROUND_MARKERS and not background:
+        elif line in BACKGROUND_MARKERS and not background:
             background = True
             del lines[index]
-        elif word == NETWORK_MARKER and not network:
-            network = True
+        elif line.split()[0] == NETWORK_MARKER and named is None:
+            named = line.split()[1:]
             index += 1
         else:
             break
-    return background, network, "\n".join(lines).strip() if background else content
+    return background, named, "\n".join(lines).strip() if background else content
+
+
+def split_command_markers(content: str) -> tuple[bool, bool, str]:
+    """(background, network, command) from the marker lines that open a command."""
+    background, named, command = _command_markers(content)
+    return background, named is not None, command
+
+
+def _network_ask(tool_name: Any, content: Any) -> tuple[bool, tuple[str, ...]] | None:
+    """(background, host names) of a call that asks for the exit. None for each other call.
+
+    The host names are empty when the marker line does not hold 1 to
+    MAX_EXIT_HOSTS different exact host names. Each caller then refuses the
+    command, so no such command gets the exit.
+    """
+    if not (isinstance(tool_name, str) and tool_name in NETWORK_ASK_TOOLS and isinstance(content, str)):
+        return None
+    background, named, _command = _command_markers(content)
+    if named is None:
+        return None
+    try:
+        return background, wire.checked_hosts(named)
+    except ValueError:
+        return background, ()
 
 
 def is_network_ask(tool_name: Any, content: Any) -> bool:
     """Whether this call is a command that asks for the exit."""
-    return (isinstance(tool_name, str) and tool_name in NETWORK_ASK_TOOLS
-            and isinstance(content, str) and split_command_markers(content)[1])
+    return _network_ask(tool_name, content) is not None
 
 
-def is_background_network_ask(tool_name: Any, content: Any) -> bool:
-    """Whether this call asks for the exit and for a background run together."""
-    return bool(is_network_ask(tool_name, content) and split_command_markers(content)[0])
+def network_ask_hosts(tool_name: Any, content: Any) -> tuple[str, ...]:
+    """The host names that a network ask names. Empty for each other call and for names that the exit does not take."""
+    ask = _network_ask(tool_name, content)
+    return ask[1] if ask else ()
 
 
-def background_network_refusal(tool_name: Any) -> tuple[str, dict]:
-    """The result of a call that asks for the exit and for a background run together."""
-    return f"{tool_name}: BLOCKED", {
-        "error": BACKGROUND_NETWORK_REASON, "exit_code": 1, "blocked": True, "policy": "network_ask"}
+def network_ask_refusal(tool_name: Any, content: Any) -> tuple[str, dict] | None:
+    """The result of a network ask that cannot run as written. None for each other call.
+
+    A network ask cannot run in the background, and it cannot run with no
+    valid host name. It is refused before its approval card, so no person
+    approves a command that the launch refuses.
+    """
+    ask = _network_ask(tool_name, content)
+    if ask is None or (not ask[0] and ask[1]):
+        return None
+    reason = BACKGROUND_NETWORK_REASON if ask[0] else NETWORK_HOSTS_REASON
+    return f"{tool_name}: BLOCKED", {"error": reason, "exit_code": 1, "blocked": True, "policy": "network_ask"}
 
 
 def capabilities_for_action(tool_name: Any, content: Any) -> ToolCapabilities:

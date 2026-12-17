@@ -34,9 +34,8 @@ from src.tool_security import (
 from src.tool_capabilities import (
     ToolRunSecurityContext,
     blocked_tool_result,
-    background_network_refusal,
-    is_background_network_ask,
     is_network_ask,
+    network_ask_refusal,
     split_command_markers,
 )
 from src.tool_approvals import ExactToolApproval
@@ -1838,6 +1837,12 @@ async def execute_tool_block(
                 "failure_kind": "resource_identity_denied",
             }
 
+    # A network ask that cannot run as written is refused here, with or
+    # without an approval, so no approval is used for it.
+    network_refusal = network_ask_refusal(getattr(block, "tool_type", None), getattr(block, "content", None))
+    if network_refusal is not None:
+        return network_refusal
+
     approval_claimed = False
     if exact_approval is not None:
         # A network ask gets its approval in each run. Each other exact
@@ -2210,8 +2215,6 @@ async def _execute_tool_block_impl(
     # isn't held open for a multi-minute install/ffmpeg/download. The always-on
     # monitor re-invokes the agent with the full output when the job finishes.
     if tool == "bash" and session_id and (backend is None or isinstance(backend.resource, NativeBackendResource)):
-        if is_background_network_ask(tool, content):
-            return background_network_refusal(tool)
         _is_bg, _network, _bg_cmd = split_command_markers(content)
         if _is_bg and _bg_cmd:
             from src import bg_jobs

@@ -6,9 +6,12 @@ Run as ``python -I exit_proxy.py``. Settings come from the environment:
 ``UNVEIL_EXIT_HOSTS``    host list file, one exact host name per line (required)
 ``UNVEIL_EXIT_RECORDS``  file that gets one line per connection (required)
 
-The proxy serves ``CONNECT host:443`` and nothing else. It opens a connection
-only when the host name is on the list and each address of that name is a
-public IPv4 address, and it connects to the address it checked. Each decision
+The proxy serves ``CONNECT host:443`` and nothing else. Each connection comes
+from the room and starts with one line that the room writes: the number of
+the command and the host names that the command named. The proxy opens a
+connection only when the command named the host, the host name is on the list
+and each address of that name is a public IPv4 address, and it connects to
+the address it checked. Each decision
 is recorded before a byte of the command goes out; a decision that cannot be
 recorded is a refusal. The list is read for each connection, so a change to
 the file needs no restart. A line that is not an exact host name makes the
@@ -25,10 +28,12 @@ import asyncio
 import ipaddress
 import json
 import os
-import re
 import socket
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wire  # noqa: E402
 
 PORT = 443
 MAX_REQUEST = 8192
@@ -45,11 +50,6 @@ CONNECTION_LIMIT_REASON = "the connection limit of the exit is used up for now"
 NO_HELLO_REASON = "the connection does not start with a TLS hello that names its host"
 # TLS numbers: the handshake record, the client hello, and two of its extensions.
 _HANDSHAKE, _CLIENT_HELLO, _SERVER_NAME, _HIDDEN_HELLO = 22, 1, 0, 0xFE0D
-# Lower-case labels joined by dots, ending in a label that starts with a
-# letter. No wildcard and no address in numbers can match.
-_NAME = re.compile(
-    r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
-)
 _tunnels = 0
 _window = {"start": None, "sent": 0, "connections": 0}
 
@@ -67,7 +67,7 @@ def read_hosts(path: str) -> frozenset:
                 entry = line.strip().lower()
                 if not entry or entry.startswith("#"):
                     continue
-                if not _NAME.fullmatch(entry):
+                if not wire.HOST_NAME.fullmatch(entry):
                     raise Refused(f"line {number} of the host list is not an exact host name")
                 names.add(entry)
     except (OSError, UnicodeDecodeError):
@@ -89,11 +89,14 @@ def parse_target(head: bytes) -> tuple:
     return host.lower(), int(port)
 
 
-def check_target(host: str, port: int, hosts: frozenset) -> None:
-    if not _NAME.fullmatch(host):
+def check_target(host: str, port: int, named: tuple, hosts: frozenset) -> None:
+    """Refuse a target that is not a host name that the command named and the list holds, on the one port."""
+    if not wire.HOST_NAME.fullmatch(host):
         raise Refused("the target is not an exact host name")
     if port != PORT:
         raise Refused(f"port {port} is not allowed for host {host}; only port {PORT}")
+    if host not in named:
+        raise Refused(f"host {host} is not a host that this command named")
     if host not in hosts:
         raise Refused(f"host {host} is not on the host list")
 
@@ -183,7 +186,7 @@ async def _checked_hello(reader, host: str) -> bytes:
     name = hello_name(hello)
     if name != host:
         raise Refused(f"the connection is for {name}, not for the listed host {host}"
-                      if _NAME.fullmatch(name) else NO_HELLO_REASON)
+                      if wire.HOST_NAME.fullmatch(name) else NO_HELLO_REASON)
     if not _spend(len(hello)):
         raise Refused(SEND_LIMIT_REASON)
     return hello
@@ -215,10 +218,10 @@ async def connect(host: str):
     raise Refused(f"host {host} did not accept the connection")
 
 
-def write_record(path: str, target: str, decision: str, reason: str = "", **counts: int) -> None:
+def write_record(path: str, command: str, target: str, decision: str, reason: str = "", **counts: int) -> None:
     line = json.dumps({
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "target": target[:300], "decision": decision, "reason": reason, **counts,
+        "command": command, "target": target[:300], "decision": decision, "reason": reason, **counts,
     }, separators=(",", ":")) + "\n"
     handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
@@ -244,14 +247,6 @@ async def _pump(reader, writer, tunnel: dict, count: str) -> None:
         return
 
 
-async def _close(writer) -> None:
-    try:
-        writer.close()
-        await writer.wait_closed()
-    except (ConnectionError, OSError):
-        pass
-
-
 async def _answer(writer, status: str) -> None:
     writer.write(f"HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode("ascii"))
     await writer.drain()
@@ -260,12 +255,17 @@ async def _answer(writer, status: str) -> None:
 async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
     global _tunnels
     upstream = None
-    target = ""
+    command = target = ""
     _tunnels += 1
     try:
         try:
             window = _current()
             window["connections"] += 1
+            try:
+                command, named = wire.parse_scope_line(
+                    await asyncio.wait_for(reader.readuntil(b"\r\n"), REQUEST_SECONDS))
+            except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, ValueError):
+                raise Refused("the connection has no command scope") from None
             if window["connections"] > CONNECTION_LIMIT:
                 raise Refused(CONNECTION_LIMIT_REASON)
             if _tunnels > MAX_TUNNELS:
@@ -276,12 +276,12 @@ async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
                 raise Refused("the request is not a CONNECT request") from None
             host, port = parse_target(head)
             target = f"{host}:{port}"
-            check_target(host, port, read_hosts(hosts_path))
+            check_target(host, port, named, read_hosts(hosts_path))
             if _send_room() <= 0:
                 raise Refused(SEND_LIMIT_REASON)
             upstream_reader, upstream = await connect(host)
             try:
-                write_record(records_path, target, "allowed")
+                write_record(records_path, command, target, "allowed")
             except OSError:
                 raise Refused("the connection cannot be recorded") from None
         except Refused as refusal:
@@ -289,7 +289,7 @@ async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
             # so the records stay small.
             if _window["connections"] <= CONNECTION_LIMIT + 1:
                 try:
-                    write_record(records_path, target, "refused", str(refusal))
+                    write_record(records_path, command, target, "refused", str(refusal))
                 except OSError:
                     print("exit proxy: a refusal could not be recorded", flush=True)
             await _answer(writer, f"403 exit proxy: {refusal}")
@@ -311,7 +311,7 @@ async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
             tunnel["stopped"] = str(stop)
         finally:
             try:
-                write_record(records_path, target, "stopped" if tunnel["stopped"] else "closed",
+                write_record(records_path, command, target, "stopped" if tunnel["stopped"] else "closed",
                              tunnel["stopped"], sent=tunnel["sent"], received=tunnel["received"])
             except OSError:
                 print("exit proxy: the end of a connection could not be recorded", flush=True)
@@ -320,8 +320,8 @@ async def handle(reader, writer, hosts_path: str, records_path: str) -> None:
     finally:
         _tunnels -= 1
         if upstream is not None:
-            await _close(upstream)
-        await _close(writer)
+            await wire.close_stream(upstream)
+        await wire.close_stream(writer)
 
 
 async def serve(socket_path: str, hosts_path: str, records_path: str) -> None:

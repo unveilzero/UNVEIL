@@ -67,17 +67,28 @@ if exposed:
 if not answer.get("exit"):
     print("RESULT: PROBLEM, the room has no exit. The exit proxy may still be starting; try again in a minute.")
     sys.exit(1)
-unlisted = "not-on-the-list.example.org"
-asked = in_room(
-    "/bin/bash",
-    "exec 3<>/dev/tcp/127.0.0.1/${https_proxy##*:};"
-    f" printf 'CONNECT {unlisted}:443 HTTP/1.1\\r\\n\\r\\n' >&3; head -1 <&3",
-    "--exit")
-print("exit:", (asked.stdout.strip() or asked.stderr.strip())[:200])
-refused = f"403 exit proxy: host {unlisted} is not on the host list" in asked.stdout
-print("RESULT:", "the exit works. A host that is not on the list is refused." if refused
+named = "named-but-not-on-the-list.example.org"
+other = "not-named.example.org"
+
+
+def answer_for(host):
+    """The answer of the exit to a test command that named ``named`` and asks for ``host``."""
+    asked = in_room(
+        "/bin/bash",
+        "exec 3<>/dev/tcp/127.0.0.1/${https_proxy##*:};"
+        f" printf 'CONNECT {host}:443 HTTP/1.1\\r\\n\\r\\n' >&3; head -1 <&3",
+        "--exit", named)
+    print("exit:", (asked.stdout.strip() or asked.stderr.strip())[:200])
+    return asked.stdout
+
+
+unlisted_refused = f"403 exit proxy: host {named} is not on the host list" in answer_for(named)
+print("RESULT:", "the exit works. A host that is not on the list is refused." if unlisted_refused
       else "PROBLEM, the exit did not refuse a host that is not on the list. Send this output.")
-sys.exit(0 if refused else 1)
+unnamed_refused = f"403 exit proxy: host {other} is not a host that this command named" in answer_for(other)
+print("RESULT:", "a command reaches only the hosts that it named." if unnamed_refused
+      else "PROBLEM, the exit did not refuse a host that the command did not name. Send this output.")
+sys.exit(0 if unlisted_refused and unnamed_refused else 1)
 PY
 
 room_id="$("${compose[@]}" ps -q room)"

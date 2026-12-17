@@ -44,7 +44,8 @@ native agent execution requiring filesystem, process-tree and network
 containment. Report-only remains an explicit internal diagnostic posture, never
 a tool or deployment setting. Every contained command runs with no network.
 The one other network value is the exit: the command still has no network of
-its own and reaches listed hosts through the exit proxy of the command room.
+its own. Through the exit proxy of the command room it reaches the hosts that
+it named and that the server list holds.
 Only the room can give it, so any other host refuses a command that asks.
 """
 
@@ -190,6 +191,7 @@ class ContainmentSpec:
     wall_clock_s: int
     required: frozenset[str] = DEFAULT_REQUIRED
     network: str = NETWORK_NONE
+    exit_hosts: tuple[str, ...] = ()
     writable_extra: tuple[str, ...] = ()
     readonly_extra: tuple[str, ...] = ()
     max_output_bytes: int = MAX_OUTPUT_CHARS
@@ -267,6 +269,7 @@ class ContainmentGrant:
             "external": self.external,
             "requested": sorted(self.spec.requested),
             "network": self.spec.network,
+            "exit_hosts": list(self.spec.exit_hosts),
         }
         if self.endpoint:
             data["endpoint"] = self.endpoint
@@ -558,6 +561,7 @@ def _write_record(grant: ContainmentGrant) -> None:
         "max_memory_bytes": grant.spec.max_memory_bytes,
         "max_processes": grant.spec.max_processes,
         "network": grant.spec.network,
+        "exit_hosts": list(grant.spec.exit_hosts),
         "external": grant.external,
         "pid": grant.pid,
         "pgid": grant.pgid,
@@ -637,6 +641,14 @@ def _validate_spec(spec: ContainmentSpec) -> ContainmentSpec:
         )
     if spec.network not in (NETWORK_NONE, NETWORK_EXIT):
         raise ValueError(f"containment: network must be 'none' or 'exit', got {spec.network!r}")
+    if spec.network == NETWORK_EXIT or spec.exit_hosts:
+        from src.command_room import wire
+        if spec.network != NETWORK_EXIT:
+            raise ValueError("containment: host names need the exit")
+        try:
+            wire.checked_hosts(spec.exit_hosts)
+        except ValueError as error:
+            raise ValueError(f"containment: {error}") from None
     if not isinstance(spec.wall_clock_s, int) or isinstance(spec.wall_clock_s, bool):
         raise ValueError("containment: wall_clock_s must be an int")
     if spec.wall_clock_s <= 0:
@@ -1025,8 +1037,8 @@ def _launch_argv(grant: ContainmentGrant, command: Any, *, argv: bool,
     if grant.mechanism == ROOM_MECHANISM:
         relay = [sys.executable or "python3", "-I", _ROOM_CLIENT,
                  "--workspace", spec.workspace, "--timeout", str(int(spec.wall_clock_s))]
-        if spec.network == NETWORK_EXIT:
-            relay.append("--exit")
+        for host in spec.exit_hosts:
+            relay += ["--exit", host]
         for path in spec.readonly_extra:
             relay += ["--readonly", path]
         return relay + ["--", *parts]
