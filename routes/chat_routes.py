@@ -782,7 +782,10 @@ def _parse_client_runtime_context(raw: Any) -> Dict[str, Any]:
             context["max_output_tokens"] = max(256, min(max_output_tokens, 32768))
 
         external_bridge = data.get("external_execution_bridge")
-        if isinstance(external_bridge, dict):
+        from src import containment
+        # A server with a command room runs each command in the room. It takes
+        # no execution bridge from a client.
+        if isinstance(external_bridge, dict) and containment._room_settings() is None:
             url = str(external_bridge.get("url") or "").strip()
             token = str(external_bridge.get("token") or "").strip()
             parsed = urlparse(url)

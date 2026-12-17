@@ -201,6 +201,14 @@ def _is_private_bridge_ip(host: str) -> bool:
 
 
 def is_host_shell_bridge_url_allowed(url: str) -> bool:
+    """Whether the app sends a command to the client bridge at ``url``.
+
+    A server with a command room runs each command in the room. It sends no
+    command to a client bridge.
+    """
+    from src import containment
+    if containment._room_settings() is not None:
+        return False
     parsed = urlparse(str(url or "").strip())
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if parsed.scheme != "http" or not parsed.netloc or parsed.username or parsed.password:

@@ -1229,6 +1229,23 @@ def test_host_shell_bridge_url_allowlist_accepts_private_lan_and_tailscale():
     assert not is_host_shell_bridge_url_allowed("")
 
 
+def test_a_server_with_a_command_room_uses_no_client_bridge(monkeypatch):
+    from src.agent_tools.subprocess_tools import is_host_shell_bridge_url_allowed
+    from src.tool_execution import _client_bridge
+
+    url = "http://127.0.0.1:47475/run"
+    context = {"surface": "odysseus-tui", "host_shell_bridge": {"url": url, "token": "token"}}
+    assert _client_bridge(context) is not None
+    monkeypatch.setenv("UNVEIL_ROOM_URL", "room:7070")
+    monkeypatch.setenv("UNVEIL_ROOM_TOKEN", "t" * 64)
+    assert not is_host_shell_bridge_url_allowed(url)
+    assert _client_bridge(context) is None
+    with _admin_gate():
+        _desc, result = _run(execute_tool_block(
+            SimpleNamespace(tool_type="host_shell", content="ip neigh"), client_runtime_context=context))
+    assert result["exit_code"] == 1 and result["error"] == "Host-shell backend identity is unresolved"
+
+
 def test_host_shell_requires_bridge_context():
     with _admin_gate():
         desc, result = _run(
