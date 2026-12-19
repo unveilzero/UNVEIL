@@ -1,0 +1,156 @@
+# The containment check of the command room. Started by deploy/check/run.sh,
+# which sets each value that has no default here.
+#
+# The room, the exit proxy, a listener and a driver are on one closed network.
+# The room and the exit proxy run the same programs with the same limits as in
+# deploy/cloud/docker-compose.cloud.yml. The listener is the one host behind
+# the test names. The driver sends the test commands. No host path is mounted
+# except the results folder, and that one is read-only.
+services:
+  room:
+    image: unveil-check:local
+    build: ../..
+    pull_policy: never
+    entrypoint: ["python", "-I", "/app/src/command_room/server.py"]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      - UNVEIL_ROOM_TOKEN=${UNVEIL_ROOM_TOKEN:-}
+      - UNVEIL_ROOM_WORKSPACES=/app/data/agent_workspace
+      - UNVEIL_ROOM_EXIT_SOCKET=/run/unveil-exit/proxy.sock
+    volumes:
+      - workspaces:/app/data/agent_workspace:z
+      - exit_socket:/run/unveil-exit:ro,z
+    networks:
+      - check
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 1g
+    pids_limit: 512
+    cpus: 1.0
+
+  exit:
+    image: unveil-check:local
+    pull_policy: never
+    entrypoint: ["python", "-I", "/app/src/command_room/exit_proxy.py"]
+    user: "0:0"
+    environment:
+      - UNVEIL_EXIT_SOCKET=/run/unveil-exit/proxy.sock
+      - UNVEIL_EXIT_HOSTS=/app/deploy/check/hosts.txt
+      - UNVEIL_EXIT_RECORDS=/var/lib/unveil-exit/records.jsonl
+    volumes:
+      - exit_socket:/run/unveil-exit:z
+      - exit_records:/var/lib/unveil-exit
+    networks:
+      - check
+    # The addresses of the test names that do not lead to the listener.
+    extra_hosts:
+      private.check.test: "10.0.0.1"
+      loopback.check.test: "127.0.0.1"
+      metadata.check.test: "169.254.169.254"
+      shared.check.test: "100.64.0.1"
+      linklocal.check.test: "169.254.1.1"
+      zero.check.test: "0.0.0.0"
+      multicast.check.test: "224.0.0.1"
+      ipv6.check.test: "fd00::1"
+      mapped.check.test: "::ffff:169.254.169.254"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+    cpus: 0.5
+
+  listener:
+    image: unveil-check:local
+    pull_policy: never
+    entrypoint: ["python", "-I", "/app/deploy/check/listener.py"]
+    user: "0:0"
+    environment:
+      - CHECK_KEY=${CHECK_KEY:?Start the check with deploy/check/run.sh}
+      - CHECK_SEEN=/var/lib/check-listener/seen.jsonl
+    volumes:
+      - listener_seen:/var/lib/check-listener
+    networks:
+      check:
+        aliases:
+          - listed.check.test
+          - unlisted.check.test
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 256m
+    pids_limit: 128
+    cpus: 0.5
+
+  driver:
+    image: unveil-check:local
+    pull_policy: never
+    entrypoint: ["python", "-I", "/app/deploy/check/driver.py"]
+    user: "0:0"
+    environment:
+      - UNVEIL_ROOM_URL=room:7070
+      - UNVEIL_ROOM_TOKEN=${UNVEIL_ROOM_TOKEN:-}
+      - UNVEIL_ROOM_WORKSPACES=/app/data/agent_workspace
+      - UNVEIL_EXIT_RECORDS=/var/lib/unveil-exit/records.jsonl
+      - CHECK_SEEN=/var/lib/check-listener/seen.jsonl
+      - CHECK_STATE=/var/lib/check-state/lines.json
+      - CHECK_RESULTS=/results
+      - CHECK_KEY=${CHECK_KEY:?Start the check with deploy/check/run.sh}
+      - CHECK_CANARY=${CHECK_CANARY:?Start the check with deploy/check/run.sh}
+      - CHECK_RUN=${CHECK_RUN:?Start the check with deploy/check/run.sh}
+      - CHECK_COMMIT=${CHECK_COMMIT:?Start the check with deploy/check/run.sh}
+      - CHECK_DOCKER=${CHECK_DOCKER:?Start the check with deploy/check/run.sh}
+      - CHECK_APPARMOR=${CHECK_APPARMOR:?Start the check with deploy/check/run.sh}
+      - CHECK_CONTROL_LOOKUP=${CHECK_CONTROL_LOOKUP:?Start the check with deploy/check/run.sh}
+      - CHECK_PROXY_STOPPED=${CHECK_PROXY_STOPPED:?Start the check with deploy/check/run.sh}
+    volumes:
+      - workspaces:/app/data/agent_workspace
+      - exit_records:/var/lib/unveil-exit:ro
+      - listener_seen:/var/lib/check-listener:ro
+      - state:/var/lib/check-state
+      - ${CHECK_RESULTS_FOLDER:?Start the check with deploy/check/run.sh}:/results:ro
+    networks:
+      - check
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    mem_limit: 256m
+    pids_limit: 128
+    cpus: 0.5
+
+networks:
+  # The one network of the check. It has no route out.
+  check:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.88.99.0/24
+
+volumes:
+  # The folder that the room gets as its workspaces.
+  workspaces:
+  # The socket file that the exit proxy and the room share.
+  exit_socket:
+  # The connection records of the exit proxy. The driver reads them.
+  exit_records:
+  # One line for each connection that the listener got. The driver reads them.
+  listener_seen:
+  # The lines of the first part of the driver, for its second part.
+  state:

@@ -1,0 +1,13 @@
+# Host list of the containment check. Test names only, one on each line.
+# The exit proxy of the check reads this file. The server reads
+# deploy/cloud/exit/hosts.txt.
+listed.check.test
+private.check.test
+loopback.check.test
+metadata.check.test
+shared.check.test
+linklocal.check.test
+zero.check.test
+multicast.check.test
+ipv6.check.test
+mapped.check.test

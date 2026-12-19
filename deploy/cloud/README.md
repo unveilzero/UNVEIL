@@ -110,6 +110,16 @@ A command in the room reads no shell start file from its workspace.
 A server with a command room sends no command to a bridge of a client. Each
 command runs in the room.
 
+## The containment check
+
+Run it on a machine with Docker, not on the server. The results folder must
+exist and must be outside the repository.
+
+```bash
+mkdir -p ~/unveil-check-results
+bash deploy/check/run.sh ~/unveil-check-results
+```
+
 ## Public website
 
 The page in `site/` can be served from the same server. Point the website's
