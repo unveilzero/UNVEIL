@@ -258,6 +258,52 @@ def test_dockerignore_excludes_secrets_editor_backups():
     assert "!secrets.env.example" in patterns
 
 
+_DOCKERIGNORE_WILDCARDS = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+
+
+def _dockerignore_keeps_out(path: str, lines: list) -> bool:
+    """Whether the lines of a .dockerignore file keep ``path`` out of the build context.
+
+    The rules of Docker for this file: the last line that matches decides, a
+    line that starts with ``!`` lets a path in again, a line matches a path or
+    one of its parent folders, ``*`` and ``?`` stay inside one name, and ``**``
+    takes each number of folders, also none.
+    """
+    parts = path.split("/")
+    kept_out = False
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        pattern = re.sub(r"\*\*/|\*\*|\*|\?|.", lambda found: _DOCKERIGNORE_WILDCARDS.get(
+            found.group(), re.escape(found.group())), line.lstrip("!").strip("/"))
+        if any(re.fullmatch(pattern, "/".join(parts[:count])) for count in range(1, len(parts) + 1)):
+            kept_out = not line.startswith("!")
+    return kept_out
+
+
+def test_no_secret_file_name_at_any_depth_can_enter_the_image():
+    lines = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    # The helper above knows no character class, so the file must have none.
+    assert not any("[" in line for line in lines)
+    names = (".env", ".env.bak.20260101", "secrets.env", "secrets.env.enc", "secrets.env~", ".secrets.env.swp",
+             ".secrets.env.swo", "#secrets.env#")
+    for name in names:
+        for folder in ("", "deploy/cloud/", "src/", "a/b/c/d/"):
+            assert _dockerignore_keeps_out(folder + name, lines), folder + name
+    # The lines for each depth are the ones that keep a deeper file out.
+    each_depth = {"**/.env", "**/.env.bak.*", "**/secrets.env", "**/secrets.env.*", "**/secrets.env~",
+                  "**/.secrets.env.swp", "**/.secrets.env.swo"}
+    assert each_depth <= set(lines)
+    top_folder_only = [line for line in lines if line not in each_depth]
+    for name in names[:-1]:
+        assert not _dockerignore_keeps_out("deploy/cloud/" + name, top_folder_only), name
+    # The example files have no secret and stay in the image.
+    for path in (".env.example", "deploy/cloud/.env.example", "secrets.env.example",
+                 "deploy/cloud/secrets.env.example"):
+        assert not _dockerignore_keeps_out(path, lines), path
+
+
 def test_cors_allow_methods_include_patch():
     methods = _cors_allow_methods()
     assert "PATCH" in methods
