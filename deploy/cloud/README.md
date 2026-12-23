@@ -142,9 +142,57 @@ This does these steps and stops at the first one that fails:
 
 Each update adds one file to `backups/`. A copy holds the chats and settings
 of all accounts, so keep the folder private. The script deletes no copy:
-delete old ones yourself. To put a copy back, stop the app, replace
-`data/app.db` with the copy, give it the owner of the old file, and delete
-`data/app.db-wal` and `data/app.db-shm`.
+delete old ones yourself.
+
+## Going back to an earlier version
+
+The app changes the database when it starts. A copy from before an update
+belongs to the code from before that update. So go back to the old code
+first, then put the copy back. An old version does not have the later
+security updates: use it only until the problem is solved.
+
+1. Find the old commit.
+
+   ```bash
+   cd ~/UNVEIL
+   . deploy/cloud/lib.sh
+   ls -l backups
+   TZ=UTC git reflog --date=iso-local
+   ```
+
+   The name of each copy holds its time in UTC. In the second list, find the
+   last `pull` before that time. If it is from the same update, the line below
+   it starts with the old commit. If that update pulled nothing, the old
+   commit is on the `pull` line itself.
+
+2. Get and build the old code. The app still runs. Use the same console as in
+   step 1: `compose` comes from `lib.sh`, and an old version can lack that file.
+
+   ```bash
+   git switch --detach OLD-COMMIT
+   compose build
+   ```
+
+   If this asks for `ODYSSEUS_ADMIN_PASSWORD`, add the line
+   `ODYSSEUS_ADMIN_PASSWORD=not-used` to `deploy/cloud/.env`. It is not used
+   when an admin account exists.
+
+3. Stop the app, put the copy back, and start the old version.
+
+   ```bash
+   compose stop odysseus
+   mkdir -m 700 data/before-restore
+   mv data/app.db* data/before-restore/
+   cp backups/app-DATE.db data/app.db
+   chown --reference=data/before-restore/app.db data/app.db
+   compose up -d
+   ```
+
+   Use `sudo` for a file command that is refused. If `APP_DATA_DIR` is set, use
+   that folder in place of `data`. When the app works, delete
+   `data/before-restore`: it holds a full database.
+
+To return to the newest version, run `git switch -` and then `bash update.sh`.
 
 ## Keep in mind
 
