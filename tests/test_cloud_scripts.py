@@ -316,3 +316,8 @@ def test_the_cloud_settings_name_no_password():
     names = {entry.split("=", 1)[0] for entry in overlay["services"]["odysseus"]["environment"]}
     assert "ODYSSEUS_ADMIN_PASSWORD" not in names
     assert "ODYSSEUS_ADMIN_PASSWORD" not in (ROOT / "deploy/cloud/.env.example").read_text(encoding="utf-8")
+
+
+def test_the_image_holds_no_database_backup():
+    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert "/backups/" in ignored
