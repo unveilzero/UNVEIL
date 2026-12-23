@@ -292,9 +292,12 @@ app.add_middleware(_SlowRequestLogMiddleware)
 # ========= AUTH =========
 from routes.auth_routes import setup_auth_routes, SESSION_COOKIE
 
+AUTH_ENABLED = not auth_disabled()
+# This check comes first because AuthManager can change the account file. A file
+# without a usable admin stops the app here.
+FIRST_ADMIN_NEEDED = AUTH_ENABLED and first_admin_needed()
 auth_manager = AuthManager()
 app.state.auth_manager = auth_manager
-AUTH_ENABLED = not auth_disabled()
 LOCALHOST_BYPASS = os.getenv("LOCALHOST_BYPASS", "false").lower() == "true"
 if LOCALHOST_BYPASS:
     logger.warning("LOCALHOST_BYPASS is enabled, loopback requests bypass authentication. Do not expose this instance to a network.")
@@ -1043,7 +1046,7 @@ def _docker_default_gateway_ip() -> str:
 async def _lifespan(app):
     """Modern lifespan context manager replacing deprecated @app.on_event."""
     # ── STARTUP ──
-    if AUTH_ENABLED and first_admin_needed():
+    if FIRST_ADMIN_NEEDED:
         raise FirstAdminError("There is no admin account. Run python setup.py, then start again.")
     await _startup_event()
     yield

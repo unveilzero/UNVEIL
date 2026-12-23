@@ -1,16 +1,14 @@
 """The app answers three requests without a login. Every other one is empty."""
 
 import json
-import os
 import re
-import subprocess
-import sys
-from pathlib import Path
 
+import bcrypt
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.helpers.app_process import run_app
 
+HASH = bcrypt.hashpw(b"a-long-password", bcrypt.gensalt(4)).decode()
 OPEN_REQUESTS = {
     ("GET", "/login"),
     ("POST", "/api/auth/login"),
@@ -78,25 +76,9 @@ print("RESULT=" + json.dumps(result))
 '''
 
 
-def _run_app(code, data):
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(ROOT),
-        "ODYSSEUS_DATA_DIR": str(data),
-        "DATABASE_URL": f"sqlite:///{data / 'app.db'}",
-        "AUTH_ENABLED": "true",
-        "LOCALHOST_BYPASS": "false",
-        "CHROMADB_PORT": "59999",
-    }
-    return subprocess.run(
-        [sys.executable, "-c", code], cwd=ROOT, env=env,
-        capture_output=True, text=True, timeout=180,
-    )
-
-
 @pytest.fixture(scope="module")
 def answers(tmp_path_factory):
-    done = _run_app(_PROBE, tmp_path_factory.mktemp("open-requests"))
+    done = run_app(_PROBE, tmp_path_factory.mktemp("open-requests"))
     assert done.returncode == 0, done.stderr[-4000:]
     line = next(row for row in done.stdout.splitlines() if row.startswith("RESULT="))
     return json.loads(line.removeprefix("RESULT="))
@@ -190,12 +172,13 @@ def test_the_login_page_names_no_other_file(answers):
 @pytest.mark.parametrize(("account_file", "reason"), [
     (None, "There is no admin account. Run python setup.py"),
     ("{", "cannot be used"),
-])
+    (json.dumps({"users": {"system": {"is_admin": True, "password_hash": HASH}}}), "has no usable admin account"),
+], ids=["no-file", "damaged", "reserved-name"])
 def test_the_app_does_not_start_without_an_admin_account(tmp_path, account_file, reason):
     if account_file is not None:
         (tmp_path / "auth.json").write_text(account_file, encoding="utf-8")
 
-    done = _run_app(
+    done = run_app(
         "from fastapi.testclient import TestClient\n"
         "from app import app\n"
         "with TestClient(app):\n"
@@ -206,3 +189,5 @@ def test_the_app_does_not_start_without_an_admin_account(tmp_path, account_file,
     assert done.returncode != 0
     assert "STARTED" not in done.stdout
     assert reason in done.stderr
+    if account_file is not None:
+        assert (tmp_path / "auth.json").read_text(encoding="utf-8") == account_file

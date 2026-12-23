@@ -1,10 +1,13 @@
 """Shared auth helpers used by all route files."""
 
+import logging
 import os
 from typing import Optional
 from fastapi import Request, HTTPException
 
 from src.owner_identity import auth_disabled, effective_storage_owner
+
+logger = logging.getLogger(__name__)
 
 
 def is_direct_loopback_request(request: Request) -> bool:
@@ -56,15 +59,12 @@ def require_user(request: Request) -> str:
     service). Returns the resolved username, or "" in single-user / anonymous
     modes where no username is available.
 
-    The three "" cases are:
+    The two "" cases are:
       1. AUTH_ENABLED=false — the operator explicitly turned auth off.
          The full /login flow is skipped (issue #622), so route-level
          require_user must let the request through too instead of 401-ing
          and forcing the browser to /login.
-      2. Unconfigured first-run + loopback caller — pre-setup access from
-         localhost so the operator can hit the SPA before creating the
-         first admin.
-      3. LOCALHOST_BYPASS=true + loopback caller — documented dev bypass.
+      2. LOCALHOST_BYPASS=true + loopback caller — documented dev bypass.
 
     Use this on routes that touch user data so middleware misconfig can't
     open them up.
@@ -77,10 +77,9 @@ def require_user(request: Request) -> str:
     # redirects to /login, and the user sees a login page despite
     # AUTH_ENABLED=false (issue #622). Docker / reverse-proxy deployments
     # hit this because requests arrive from a non-loopback client.host, so
-    # the loopback fall-through below never fires.
+    # the loopback bypass below never applies.
     if _auth_disabled():
         return ""
-    auth_mgr = getattr(request.app.state, "auth_manager", None)
     client = getattr(request, "client", None)
     host = (client.host if client else "") or ""
     is_loopback = host in ("127.0.0.1", "::1", "localhost")
@@ -88,11 +87,6 @@ def require_user(request: Request) -> str:
     # switch. Mirror the middleware so routes don't 401 the same caller
     # the middleware just let through.
     if is_loopback and os.getenv("LOCALHOST_BYPASS", "false").lower() == "true":
-        return ""
-    if auth_mgr is not None and getattr(auth_mgr, "is_configured", False):
-        raise HTTPException(401, "Not authenticated")
-    # Unconfigured / first-run mode: only allow loopback callers.
-    if is_loopback:
         return ""
     raise HTTPException(401, "Not authenticated")
 
@@ -107,22 +101,23 @@ def require_privilege(request: Request, key: str) -> str:
     privileges aren't enforced.
     """
     user = require_user(request)
-    if not user:
-        return user
-    auth_mgr = getattr(request.app.state, "auth_manager", None)
-    if auth_mgr is None:
-        return user
-    try:
-        privs = auth_mgr.get_privileges(user) or {}
-    except Exception:
-        return user
-    if not isinstance(privs, dict):
-        privs = {}
-    # True = permitted; missing key defaults to permitted (unknown privileges
-    # fail open — the UI gates display-side).
-    if not privs.get(key, True):
-        raise HTTPException(403, f"Your account is not allowed to {key.replace('_', ' ')}.")
+    if user:
+        check_privilege(request, user, key)
     return user
+
+
+def check_privilege(request: Request, user: str, key: str) -> None:
+    """Raise 403 if `user` may not do `key`, or if the privileges cannot be read."""
+    try:
+        privs = request.app.state.auth_manager.get_privileges(user)
+        # A missing key is a privilege that the account manager does not know.
+        # It is permitted (the UI gates display-side).
+        allowed = privs.get(key, True)
+    except Exception as error:
+        logger.error("The privileges of an account cannot be read: %r", error)
+        raise HTTPException(403, "The privileges of your account cannot be read. Ask an admin.") from error
+    if not allowed:
+        raise HTTPException(403, f"Your account is not allowed to {key.replace('_', ' ')}.")
 
 
 def owner_filter(query, model_cls, user: str, *, include_shared: bool = True):

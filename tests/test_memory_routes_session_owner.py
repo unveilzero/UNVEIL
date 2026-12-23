@@ -45,7 +45,7 @@ def _router(monkeypatch, caller):
 def _request(user):
     return SimpleNamespace(
         state=SimpleNamespace(current_user=user),
-        app=SimpleNamespace(state=SimpleNamespace(auth_manager=None)),
+        app=SimpleNamespace(state=SimpleNamespace(auth_manager=SimpleNamespace(get_privileges=lambda user: {}))),
     )
 
 

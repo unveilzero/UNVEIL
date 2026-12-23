@@ -27,6 +27,8 @@ docker compose up -d --build
 
 Open `http://localhost:7011` when the containers are healthy. Sign in as `admin` with the password you set. To use another name, set `ODYSSEUS_ADMIN_USER` too. If no password is set, the app does not start and `docker compose logs odysseus` shows why.
 
+After the first start, delete the `ODYSSEUS_ADMIN_PASSWORD` line from `.env` and run `docker compose up -d` again. The app keeps only a hash of the password and does not need the line.
+
 The compose files build the image from this source. They do not pull the upstream Odysseus image, which does not contain the security layer.
 
 ## Cloud hosting

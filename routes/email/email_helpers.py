@@ -543,35 +543,19 @@ def _apply_email_style_mechanics(text: str) -> str:
 def _require_auth(request: Request) -> str:
     """Defense-in-depth: reject unauthenticated callers even if upstream
     middleware was bypassed (e.g. localhost-bypass, SSRF from a sibling
-    service). Mirrors core.middleware.require_admin's resolution path.
-
-    v2 review HIGH-13: previously fell open whenever auth_manager wasn't
-    `is_configured`, exposing IMAP creds and SMTP send to any network
-    caller on a half-configured deploy. Now: anonymous callers in
-    unconfigured mode are only honoured if they're coming from
-    localhost; everyone else gets 401.
-    """
+    service). Only AUTH_ENABLED=false admits a request without a user."""
     u = get_current_user(request)
     if u:
         return u
     if _auth_disabled():
-        return ""
-    auth_mgr = getattr(request.app.state, "auth_manager", None)
-    if auth_mgr is not None and getattr(auth_mgr, "is_configured", False):
-        raise HTTPException(401, "Not authenticated")
-    # Unconfigured / first-run mode: only allow loopback callers. Public
-    # network traffic must authenticate even before auth is set up.
-    client = getattr(request, "client", None)
-    host = (client.host if client else "") or ""
-    if host in ("127.0.0.1", "::1", "localhost"):
         return ""
     raise HTTPException(401, "Not authenticated")
 
 
 def require_owner(request: Request, account_id: str | None = Query(None)) -> str:
     """FastAPI dependency: authenticate the caller and, if `account_id` is in
-    the query string, assert ownership. Returns the resolved owner ("" in
-    unconfigured single-user mode). Routes whose `account_id` lives in the
+    the query string, assert ownership. Returns the resolved owner ("" with
+    AUTH_ENABLED=false). Routes whose `account_id` lives in the
     request body or path must still call `_assert_owns_account(body_id, owner)`
     explicitly. Use `require_user` (no Query read) for path-param routes."""
     owner = _require_auth(request)
@@ -591,8 +575,8 @@ def _assert_owns_account(account_id: str, owner: str) -> None:
     Previously the account lookup in `_get_email_config` filtered only on
     `id == account_id`, letting a multi-user deploy enumerate / operate
     against any other user's IMAP/SMTP mailbox. Call this *before* opening
-    the IMAP connection or reading creds. `owner == ""` is the unconfigured /
-    single-user case — accept any account."""
+    the IMAP connection or reading creds. `owner == ""` is the
+    AUTH_ENABLED=false case — accept any account."""
     if not account_id or not owner:
         return
     try:
@@ -2001,11 +1985,8 @@ def _pre_retrieve_context(
         # Radicale instance, so only fold it into reply context for an admin /
         # single-user owner. Non-admin owners still get their own (owner-scoped)
         # IMAP history below, just not the shared contacts.
-        try:
-            from src.tool_security import owner_is_admin_or_single_user
-            contacts_allowed = owner_is_admin_or_single_user(owner or None)
-        except Exception:
-            contacts_allowed = not bool(owner)
+        from src.tool_security import owner_is_admin_or_single_user
+        contacts_allowed = owner_is_admin_or_single_user(owner or None)
         is_known = False
         if contacts_allowed:
             try:

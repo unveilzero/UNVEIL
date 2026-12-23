@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from tests.test_open_requests import _run_app
+from tests.helpers.app_process import run_app
 
 
 class _Model(BaseHTTPRequestHandler):
@@ -146,7 +146,7 @@ print("RESULT=" + json.dumps({name: turn(chat) for name, chat in chats.items()})
 
 
 def _result(code, data):
-    done = _run_app(code, data)
+    done = run_app(code, data)
     assert done.returncode == 0, (done.stdout + done.stderr)[-6000:]
     line = next(row for row in done.stdout.splitlines() if row.startswith("RESULT="))
     return json.loads(line.removeprefix("RESULT="))

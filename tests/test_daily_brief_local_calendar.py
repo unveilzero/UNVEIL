@@ -39,8 +39,6 @@ def test_daily_brief_selects_local_day_and_orders_mixed_storage(monkeypatch, zon
         model.__table__.create(engine)
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(database, 'SessionLocal', sessions)
-    from core.auth import AuthManager
-    monkeypatch.setattr(AuthManager, 'is_configured', property(lambda self: True))
     from routes import email_helpers
     def no_email(*args):
         raise RuntimeError('No email account in this calendar-only test')

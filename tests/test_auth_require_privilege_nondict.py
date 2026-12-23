@@ -1,6 +1,7 @@
 import types
 
 import pytest
+from fastapi import HTTPException
 
 from src import auth_helpers
 from src.auth_helpers import require_privilege
@@ -11,6 +12,8 @@ class _Mgr:
         self._privs = privs
 
     def get_privileges(self, user):
+        if isinstance(self._privs, Exception):
+            raise self._privs
         return self._privs
 
 
@@ -19,18 +22,24 @@ def _request(mgr):
     return types.SimpleNamespace(app=types.SimpleNamespace(state=state))
 
 
-def test_require_privilege_tolerates_non_dict_privileges(monkeypatch):
-    # A corrupt auth.json can make get_privileges return a non-dict (e.g. a
-    # list). The privs.get(...) call sits outside the try, so the old code
-    # raised AttributeError and turned a privilege check into a 500. It should
-    # fall back to the documented fail-open behaviour.
+@pytest.mark.parametrize("manager", [
+    _Mgr(["do_x"]), _Mgr(None), _Mgr(TypeError("not a mapping")), None,
+], ids=["list", "none", "error", "no-manager"])
+def test_require_privilege_refuses_privileges_that_cannot_be_read(monkeypatch, manager):
     monkeypatch.setattr(auth_helpers, "require_user", lambda request: "bob")
-    req = _request(_Mgr(["do_x"]))
-    assert require_privilege(req, "do_x") == "bob"
+    with pytest.raises(HTTPException) as refused:
+        require_privilege(_request(manager), "do_x")
+    assert refused.value.status_code == 403
+
+
+def test_require_privilege_returns_the_user_with_the_privilege(monkeypatch):
+    monkeypatch.setattr(auth_helpers, "require_user", lambda request: "bob")
+    assert require_privilege(_request(_Mgr({"do_x": True})), "do_x") == "bob"
 
 
 def test_require_privilege_still_blocks_disallowed(monkeypatch):
     monkeypatch.setattr(auth_helpers, "require_user", lambda request: "bob")
     req = _request(_Mgr({"do_x": False}))
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException) as refused:
         require_privilege(req, "do_x")
+    assert refused.value.status_code == 403

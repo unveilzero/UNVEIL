@@ -36,7 +36,8 @@ def _reset_planner():
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    monkeypatch.setenv("AUTH_ENABLED", "false")
     app = FastAPI()
     app.include_router(eaar.setup_editor_agent_routes())
     return TestClient(app)

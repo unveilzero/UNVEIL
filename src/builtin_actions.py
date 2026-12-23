@@ -2000,15 +2000,8 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
         tomorrow = today + _td(days=1)
         utc_today = _daily_brief_utc_boundary(today)
         utc_tomorrow = _daily_brief_utc_boundary(tomorrow)
-        # v2 review HIGH-12: gate the OR-null branch on single-user
-        # (unconfigured) deploys only. In a multi-user deploy, one
-        # user's daily brief must not include another user's notes or
+        # One user's daily brief must not include another user's notes or
         # events that happen to be stored with owner=None.
-        try:
-            from core.auth import AuthManager
-            _allow_null = not AuthManager().is_configured
-        except Exception:
-            _allow_null = False
         db = SessionLocal()
         try:
             ev_q = db.query(CalendarEvent).join(CalendarCal).filter(
@@ -2028,13 +2021,13 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
                 CalendarEvent.status != "cancelled",
             )
             if owner:
-                ev_q = owner_filter(ev_q, CalendarCal, owner, include_shared=_allow_null)
+                ev_q = owner_filter(ev_q, CalendarCal, owner, include_shared=False)
             events = ev_q.all()
             events.sort(key=_daily_brief_local_start)
             # ----- Notes: pinned + non-archived todos with at least one undone item -----
             n_q = db.query(Note).filter(Note.archived == False)  # noqa: E712
             if owner:
-                n_q = owner_filter(n_q, Note, owner, include_shared=_allow_null)
+                n_q = owner_filter(n_q, Note, owner, include_shared=False)
             notes = n_q.all()
         finally:
             db.close()

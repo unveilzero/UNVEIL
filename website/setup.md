@@ -21,6 +21,9 @@ Only edit `.env` for that password and for deployment-level overrides like
 in the terminal. If there is no terminal either, as in Docker, it stops with exit
 code 1. The app then does not start, and `docker compose logs odysseus` shows why.
 The portable Windows build asks in a local window. `setup.py` prints no password.
+After the first start, delete the `ODYSSEUS_ADMIN_PASSWORD` line from `.env`.
+The app keeps only a hash of the password and does not read the line again. With
+Docker, run `docker compose up -d` after that, so the container loses the value too.
 An admin creates all other accounts in **Settings**.
 
 Contributing? See [CONTRIBUTING.md](https://github.com/odysseus-dev/odysseus/blob/dev/CONTRIBUTING.md) for setup, testing, and pull request guidelines.
@@ -34,23 +37,10 @@ docker compose up -d --build
 ```
 To include optional extras in the image (PDF viewer, Office extraction; includes AGPL PyMuPDF), build with `docker compose build --build-arg INSTALL_OPTIONAL=true` before `up`.
 
-**Official Docker images.** The compose files reference the official multi-arch image `ghcr.io/odysseus-dev/odysseus`, which CI (the `ci / docker publish` workflow) publishes on every push to `main` and `dev`. When the image is reachable, Compose pulls it instead of building — so the same files work on hosts without a build toolchain (Portainer stacks, Coolify, etc.). `--build` forces a local build regardless.
-
-Tag scheme:
-
-| Tag | Meaning |
-| --- | --- |
-| `:latest`, `:X.Y.Z` | Latest curated build from `main`. **Mutable** — re-pushed on every push to `main`, even without a version bump. |
-| `:X.Y.Z-<sha>` | Immutable build pin (e.g. `1.0.2-7c8070f`). One tag, one build, forever. **Use this in production.** |
-| `:dev`, `:X.Y.Z-dev.<sha>` | Rolling `dev` branch builds; the `<sha>` form is also immutable. |
-
-For production, pin the immutable tag by overriding the image in `.env` (or the stack's environment variables):
-
-```bash
-ODYSSEUS_IMAGE=ghcr.io/odysseus-dev/odysseus:1.0.2-7c8070f
-```
-
-Browse current tags at <https://github.com/odysseus-dev/odysseus/pkgs/container/odysseus>. (Until this package is made public and linked to the repo by an org owner, pulls fall back to the local build automatically — that fallback is intentional.)
+**The image.** Compose builds the image from this source and names it
+`unveil-local:latest`. UNVEIL publishes no image, so the host needs the source
+and access to the package sources of the build. `ODYSSEUS_IMAGE` in `.env` gives
+the local image another name.
 
 Open `http://localhost:7000` when the containers are healthy. Docker Compose
 binds the web UI to `127.0.0.1` by default. If the port is taken, set

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from core.auth import password_problem
-from tests.test_open_requests import _run_app
+from tests.helpers.app_process import run_app
 
 SHORT = "The password must have at least 8 characters."
 LONG = (
@@ -113,7 +113,7 @@ print("RESULT=" + json.dumps(result))
 
 @pytest.fixture(scope="module")
 def accounts(tmp_path_factory):
-    done = _run_app(_PROBE, tmp_path_factory.mktemp("account-rules"))
+    done = run_app(_PROBE, tmp_path_factory.mktemp("account-rules"))
     assert done.returncode == 0, done.stderr[-4000:]
     line = next(row for row in done.stdout.splitlines() if row.startswith("RESULT="))
     return json.loads(line.removeprefix("RESULT="))

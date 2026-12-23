@@ -127,6 +127,7 @@ class AuthManager:
         self._migrate_single_user()
         self._drop_reserved_loaded_users()
         self._migrate_legacy_admin_role()
+        self._drop_signup_setting()
 
     def _load(self):
         try:
@@ -234,6 +235,13 @@ class AuthManager:
                 logger.info(f"Migrated legacy admin role for '{username}'")
         if changed:
             self._save()
+
+    def _drop_signup_setting(self):
+        """Remove the stored `signup_enabled` value. Only an admin creates accounts."""
+        if "signup_enabled" in self._config:
+            with self._config_lock:
+                del self._config["signup_enabled"]
+                self._save()
 
     def _save(self):
         _atomic_write_json(self.auth_path, self._config, indent=2)

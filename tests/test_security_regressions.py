@@ -570,35 +570,6 @@ def test_inprocess_pollers_gate(monkeypatch):
         assert _inprocess_pollers_enabled() is True, f"{on!r} should enable"
 
 
-def test_require_user_accepts_loopback_when_unconfigured(monkeypatch):
-    """First-run mode (no users set up yet) must still let loopback
-    callers through — otherwise the install can't bootstrap. Public
-    callers in the same mode are rejected."""
-    sys.modules.pop("src.auth_helpers", None)
-    from src import auth_helpers  # noqa: WPS433
-
-    class _State:
-        current_user = None
-
-    class _AppState:
-        class _Mgr:
-            is_configured = False
-        auth_manager = _Mgr()
-
-    class _App:
-        state = _AppState()
-
-    class _LoopClient:
-        host = "127.0.0.1"
-
-    class _LoopReq:
-        state = _State()
-        app = _App()
-        client = _LoopClient()
-
-    assert auth_helpers.require_user(_LoopReq()) == ""
-
-
 def test_require_user_accepts_anyone_when_auth_disabled(monkeypatch):
     """AUTH_ENABLED=false must let unauthenticated callers through from
     any host — including the docker bridge / reverse proxy / LAN — so

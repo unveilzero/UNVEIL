@@ -369,3 +369,13 @@ def test_secure_cookies_false_forces_insecure_on_https(tmp_path, monkeypatch):
     monkeypatch.setenv("SECURE_COOKIES", "false")
 
     assert _login_secure_flag(tmp_path, "https") is False
+
+
+def test_a_stored_signup_value_is_removed(tmp_path):
+    path = tmp_path / "auth.json"
+    users = {"boss": {"password_hash": "x", "is_admin": True}}
+    path.write_text(json.dumps({"signup_enabled": True, "users": users}), encoding="utf-8")
+
+    _auth_module().AuthManager(str(path))
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"users": users}

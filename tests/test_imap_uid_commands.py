@@ -78,7 +78,6 @@ async def test_sig_learner_uses_uid_fetch(monkeypatch):
 async def test_daily_brief_uses_uid_commands(monkeypatch):
     """action_daily_brief email section must use uid() not search()/fetch()."""
     from core import database
-    from core import auth as _auth_mod
     from routes import email_helpers
     from src.builtin_actions import action_daily_brief
 
@@ -92,11 +91,7 @@ async def test_daily_brief_uses_uid_commands(monkeypatch):
         def query(self, *a): return _Q()
         def close(self): pass
 
-    class _FakeAuth:
-        is_configured = False
-
     monkeypatch.setattr(database, "SessionLocal", _Db)
-    monkeypatch.setattr(_auth_mod, "AuthManager", lambda: _FakeAuth())
 
     spy = _SpyImap(uid_list=b"10 20 30")
     monkeypatch.setattr(email_helpers, "_imap_connect", lambda *a, **kw: spy)

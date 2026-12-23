@@ -68,14 +68,14 @@ _SINGLE_USER_MODE = _os.environ.get("ODYSSEUS_SINGLE_USER", "1") != "0"
 
 def _require_user(request: Request) -> str:
     """Return the authenticated user. Uses require_user so AUTH_ENABLED=false
-    and single-user mode both work: require_user returns "" when auth is
-    disabled or unconfigured, and only raises 401 when auth is configured but
-    the caller is unauthenticated. Falls back to FALLBACK_OWNER for calendar
-    writes so data isn't stored under an empty owner in single-user mode."""
+    works: require_user returns "" when auth is disabled, and raises 401 when
+    auth is enabled but the caller is unauthenticated. Falls back to
+    FALLBACK_OWNER for calendar writes so data isn't stored under an empty
+    owner in single-user mode."""
     user = require_user(request)
     if user:
         return user
-    # require_user returned "" — auth is off or unconfigured (single-user).
+    # require_user returned "" — auth is off (single-user).
     # Use FALLBACK_OWNER so calendar rows have a stable owner for filtering.
     return FALLBACK_OWNER
 

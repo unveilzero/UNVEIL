@@ -106,6 +106,28 @@ def test_pre_retrieve_context_logs_out_on_search_failure(monkeypatch):
     )
 
 
+def test_pre_retrieve_context_uses_contacts_for_an_admin_only(monkeypatch):
+    import routes.contacts_routes as contacts
+    import routes.email_helpers as helpers
+    from src import tool_security
+
+    def no_mailbox(*_args, **_kwargs):
+        raise ConnectionRefusedError("no mailbox in this test")
+
+    monkeypatch.setattr(helpers, "_imap_connect", no_mailbox)
+    monkeypatch.setattr(helpers, "_imap", no_mailbox)
+    monkeypatch.setattr(tool_security, "owner_is_admin_or_single_user", lambda owner: owner == "boss")
+    monkeypatch.setattr(contacts, "_fetch_contacts", lambda: [
+        {"name": "Project Alpha", "emails": ["known@example.com"]}])
+
+    def ask(owner):
+        return helpers._pre_retrieve_context("Project Alpha update", "Known <known@example.com>", owner=owner)
+
+    snippets, _terms = ask("boss")
+    assert any("Project Alpha" in snippet for snippet in snippets)
+    assert ask("bob") == ([], [])
+
+
 # ── email_server ───────────────────────────────────────────────────────────────
 
 def test_mcp_list_emails_logs_out_on_select_failure(monkeypatch):

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
+from src.owner_identity import INTERNAL_TOOL_USER
+from src.tool_security import owner_is_admin_or_single_user
+
 # What can start a stored task.
 TaskTriggerType = Literal["schedule", "event"]
 
@@ -20,33 +23,4 @@ def is_admin_only_task_action(task_type: str | None, action: str | None) -> bool
 
 
 def owner_has_admin_task_privileges(owner: str | None) -> bool:
-    try:
-        from src.auth_helpers import _auth_disabled
-        if _auth_disabled():
-            return True
-    except Exception:
-        pass
-
-    if owner:
-        try:
-            from core.middleware import INTERNAL_TOOL_USER
-            if owner == INTERNAL_TOOL_USER:
-                return True
-        except Exception:
-            pass
-
-    try:
-        from core.auth import AuthManager
-        auth = AuthManager()
-        if not auth.is_configured:
-            return True
-        if not owner:
-            return False
-        return bool(auth.is_admin(owner))
-    except Exception:
-        pass
-
-    if not owner:
-        return False
-
-    return False
+    return owner == INTERNAL_TOOL_USER or owner_is_admin_or_single_user(owner)

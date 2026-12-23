@@ -116,12 +116,13 @@ def test_scope_preview_contract_keeps_only_the_editor_family():
     assert not (CORE_NAMES & set(scoped.offered))
 
 
-def test_editor_agent_endpoint_reports_scoped_tools():
+def test_editor_agent_endpoint_reports_scoped_tools(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     import routes.editor_agent_routes as eaar
 
+    monkeypatch.setenv("AUTH_ENABLED", "false")
     eaar.set_editor_planner(lambda messages, owner: {"reply": "ok", "steps": [], "done": True})
     try:
         app = FastAPI()

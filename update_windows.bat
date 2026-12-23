@@ -3,6 +3,8 @@ setlocal
 title Update Odysseus Docker Deployment
 
 pushd "%~dp0" >nul
+rem After a pull
+if "%~1"=="--pulled" goto :pulled
 
 echo =========================================
 echo Updating Odysseus Docker deployment
@@ -31,14 +33,35 @@ if errorlevel 1 (
 )
 
 echo [+] Pulling latest code...
-git pull --ff-only
-if errorlevel 1 goto :fail
+rem Carry on with the version of this script that was just pulled.
+git pull --ff-only && .\update_windows.bat --pulled
+goto :fail
+
+:pulled
+echo.
+echo [+] Building the new version. The old version still runs...
+docker compose build || goto :fail
 
 echo.
-echo [+] Rebuilding and restarting containers...
-docker compose up -d --build
-if errorlevel 1 goto :fail
+echo [+] Copying the database to the backups folder...
+if not exist backups mkdir backups || goto :fail
+docker compose run --rm --no-deps -T -v "%CD%\backups:/backups" --entrypoint python odysseus docker/backup_database.py || goto :no_backup
 
+echo.
+echo [+] Starting the new version...
+docker compose up -d || goto :fail
+
+echo.
+echo [+] Waiting for the app to answer. This can take some minutes...
+set /a tries=0
+:ask
+docker compose exec -T odysseus python docker/app_answers.py >nul 2>nul && goto :answers
+set /a tries+=1
+if %tries% geq 150 goto :no_answer
+timeout /t 2 /nobreak >nul
+goto :ask
+
+:answers
 echo.
 echo [+] Removing dangling Docker images...
 docker image prune -f
@@ -46,16 +69,25 @@ if errorlevel 1 goto :fail
 
 echo.
 echo =========================================
-echo Update completed and the containers are started.
-echo If the login page does not open, read the log:
-echo   docker compose logs odysseus
+echo The update is complete and the app answers.
 echo =========================================
-goto :done
+popd >nul
+pause
+exit /b 0
+
+:no_backup
+echo.
+echo The database backup failed. The update stops here. The running app was not changed.
+goto :fail
+
+:no_answer
+echo.
+echo The app did not answer. The end of its log:
+docker compose logs --no-color --tail 40 odysseus
 
 :fail
 echo.
 echo Update failed. Check the message above and try again.
-
-:done
 popd >nul
 pause
+exit /b 1

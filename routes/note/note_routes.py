@@ -594,10 +594,9 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         # regression, SSRF from a sibling service) must fail closed (401)
         # when auth is configured — not be treated as the single-user mode
         # and handed blanket access to every account's notes. The documented
-        # anonymous modes (AUTH_ENABLED=false, LOCALHOST_BYPASS on loopback,
-        # unconfigured first-run) still resolve to None, the single-user
-        # path. fire_reminder below already gated this way; the CRUD routes
-        # did not.
+        # anonymous modes (AUTH_ENABLED=false, LOCALHOST_BYPASS on loopback)
+        # still resolve to None, the single-user path. fire_reminder below
+        # already gated this way; the CRUD routes did not.
         return require_user(request) or None
 
     def _reserve_note_uploads(owner: Optional[str], *values) -> None:
@@ -610,17 +609,11 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
             return True
         if not user:
             # require_user() already admitted this request, which only happens
-            # for auth-disabled, loopback-bypass, or unconfigured single-user
-            # modes. There is no separate non-admin account boundary there.
+            # for auth-disabled or loopback-bypass single-user modes. There is
+            # no separate non-admin account boundary there.
             return True
-        try:
-            from core.auth import AuthManager
-            auth_mgr = getattr(request.app.state, "auth_manager", None) or AuthManager()
-            if not getattr(auth_mgr, "is_configured", True):
-                return True
-            return bool(auth_mgr.is_admin(user))
-        except Exception:
-            return False
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        return auth_mgr is not None and bool(auth_mgr.is_admin(user))
 
     # --- LIST ---
     @router.get("")
@@ -915,26 +908,12 @@ def setup_note_routes(task_scheduler=None, upload_handler=None):
         ids = body.get("ids", [])
         if not isinstance(ids, list):
             raise HTTPException(400, "ids must be a list")
-        # v2 review HIGH-12: drop the legacy `(owner == user) | (owner ==
-        # None)` OR which let an authenticated user silently reorder
-        # every legacy-null-owner note belonging to other accounts. In
-        # an unconfigured (single-user) auth deploy the OR is still safe
-        # because there's no second user to attack; we keep that branch
-        # explicit and gated on AuthManager.is_configured.
-        try:
-            from core.auth import AuthManager
-            _allow_null = not AuthManager().is_configured
-        except Exception:
-            _allow_null = False
         db = SessionLocal()
         try:
             for i, nid in enumerate(ids):
                 q = db.query(Note).filter(Note.id == nid)
                 if user is not None:
-                    if _allow_null:
-                        q = q.filter((Note.owner == user) | (Note.owner == None))  # noqa: E711
-                    else:
-                        q = q.filter(Note.owner == user)
+                    q = q.filter(Note.owner == user)
                 note = q.first()
                 if note:
                     note.sort_order = i

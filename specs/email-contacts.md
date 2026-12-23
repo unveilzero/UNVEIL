@@ -52,7 +52,7 @@ Email config can fall back to legacy `data/settings.json` or environment variabl
 
 Email owner semantics are route-local and compatibility-sensitive:
 
-- `routes.email_helpers._require_auth()` returns `""` in `AUTH_ENABLED=false` mode, rejects configured auth with no user, and only tolerates first-run anonymous loopback fallback.
+- `routes.email_helpers._require_auth()` returns `""` in `AUTH_ENABLED=false` mode, and rejects every other request without a user.
 - Empty owner is treated as single-user compatibility: account-ownership assertions no-op, default/first-enabled account fallback can be global, and email cache clauses include `owner = '' OR owner IS NULL`.
 - Non-empty owners scope account/config/cache queries. Legacy ownerless account
   rows are visible to an authenticated owner only when the row's IMAP username or from-address matches that owner, so old unowned rows do not become global cross-user accounts in configured multi-user deployments.

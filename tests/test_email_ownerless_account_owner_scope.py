@@ -81,7 +81,7 @@ def test_assert_owns_account_allows_ownerless_account_on_mailbox_match():
 
 
 def test_assert_owns_account_noop_for_single_user_mode():
-    """owner == "" (unconfigured / single-user) accepts any account, unchanged."""
+    """owner == "" (AUTH_ENABLED=false) accepts any account, unchanged."""
     from routes.email_helpers import _assert_owns_account
     Factory = _make_db()
     _make_account(Factory, "acct-legacy", owner="", imap_user="whoever@corp.com")

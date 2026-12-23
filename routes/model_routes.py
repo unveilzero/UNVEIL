@@ -1493,7 +1493,7 @@ def setup_model_routes(model_discovery):
     # ---- Model list cache ----
     import time as _time
     # Per-user cache: { owner_key: {"data": ..., "time": ...} }. owner_key is
-    # the username (or "" for the unconfigured / single-user case). Without
+    # the username (or "" with AUTH_ENABLED=false). Without
     # this every user shared the same cached result and the picker showed
     # whichever admin's endpoint list happened to populate it first.
     _models_cache: dict = {}
@@ -1765,15 +1765,13 @@ def setup_model_routes(model_discovery):
                    wait_refresh: bool = False):
         """Get available models — per-user (caller sees only their endpoints +
         legacy/shared null-owner rows). Cached per-user for 30s."""
-        # Require auth; "" is the unconfigured single-user mode, treated as
+        # Require auth; "" is the AUTH_ENABLED=false mode, treated as
         # "see everything" by _fetch_models.
         try:
             owner = get_current_user(request) or ""
 
-            # Reject anonymous in configured deployments — no leaking the model
-            # list to unauthenticated callers.
-            auth_mgr = getattr(request.app.state, "auth_manager", None)
-            if not owner and not _auth_disabled() and auth_mgr is not None and getattr(auth_mgr, "is_configured", False):
+            # No leaking the model list to unauthenticated callers.
+            if not owner and not _auth_disabled():
                 raise HTTPException(401, "Not authenticated")
         except HTTPException:
             raise

@@ -334,8 +334,8 @@ def _email_tag_owner_aliases(account_id: str | None, owner: str = "") -> list[st
 def _email_tag_owner_clause(account_id: str | None, owner: str = "") -> tuple[str, list[str]]:
     aliases = _email_tag_owner_aliases(account_id, owner)
     placeholders = ",".join("?" * len(aliases))
-    # In configured multi-user mode, do not treat legacy owner='' rows as
-    # visible to everyone. Single-user/unconfigured mode keeps legacy rows.
+    # With login enabled, do not treat legacy owner='' rows as
+    # visible to everyone. AUTH_ENABLED=false keeps legacy rows.
     if owner:
         return f"owner IN ({placeholders})", aliases
     return f"(owner IN ({placeholders}) OR owner IS NULL)", aliases

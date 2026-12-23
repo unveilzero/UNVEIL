@@ -117,6 +117,7 @@ async def test_foreign_or_deleted_chat_never_receives_result(store):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('origin,requested,expected', [('origin', None, 2), ('origin', 0, 20), (None, None, 20)])
 async def test_research_start_binds_owner_and_uses_quick_chat_default_only(store, monkeypatch, origin, requested, expected):
+    from types import SimpleNamespace
     from fastapi import FastAPI
     import httpx
     from routes.research import research_routes
@@ -128,6 +129,7 @@ async def test_research_start_binds_owner_and_uses_quick_chat_default_only(store
         def start_research(self, **kwargs): started.append(kwargs)
     app = FastAPI()
     app.state.background_tool_jobs = BackgroundToolJobs(is_busy=lambda sid: False)
+    app.state.auth_manager = SimpleNamespace(get_privileges=lambda user: {})
     @app.middleware('http')
     async def identify(request, call_next):
         request.state.current_user = 'alice'

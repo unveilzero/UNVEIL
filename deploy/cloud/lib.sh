@@ -9,14 +9,10 @@ compose() {
 # gives no answer, show the end of its log and exit with 1.
 start_and_wait() {
   local state first="" problem="The app did not answer."
-  local ask='import http.client, sys
-c = http.client.HTTPConnection("127.0.0.1", 7000, timeout=5)
-c.request("GET", "/login")
-sys.exit(c.getresponse().status != 200)'
   compose up -d
   echo "Waiting for the app to answer. This can take some minutes."
   for _ in $(seq 150); do
-    if compose exec -T odysseus python -c "$ask" >/dev/null 2>&1; then
+    if compose exec -T odysseus python docker/app_answers.py >/dev/null 2>&1; then
       return
     fi
     # Empty without a container that runs. The number grows with each restart.

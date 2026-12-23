@@ -121,8 +121,8 @@ def setup_document_routes(session_manager, upload_handler=None) -> APIRouter:
                 # Match the lenient ownership model the rest of the app uses
                 # (see _owner_filter): only block when an AUTHENTICATED user is
                 # writing into a DIFFERENT user's session. In single-user /
-                # unconfigured / localhost-bypass mode, falsey users preserve
-                # the existing lenient path.
+                # localhost-bypass mode, falsey users preserve the existing
+                # lenient path.
                 session = _get_session_or_404(db, req.session_id, user)
 
             # If no language was supplied (e.g. cloning a doc whose language

@@ -8,8 +8,8 @@ account's notes: list everything, read/update/delete/pin/archive any row,
 reorder globally.
 
 require_user() already encodes the correct policy — 401 when auth is
-configured, while the documented anonymous modes (AUTH_ENABLED=false,
-LOCALHOST_BYPASS on loopback, unconfigured first-run) still pass — and
+enabled, while the documented anonymous modes (AUTH_ENABLED=false,
+LOCALHOST_BYPASS on loopback) still pass — and
 fire-reminder in the same file already used it. The CRUD routes now resolve
 the owner through it too.
 
@@ -38,8 +38,8 @@ from core.database import Note
 import routes.note_routes as nr
 
 
-# A deliberately NON-loopback peer. require_user has loopback fall-throughs
-# (unconfigured first-run, LOCALHOST_BYPASS); pinning a public-looking client
+# A deliberately NON-loopback peer. require_user has a loopback fall-through
+# (LOCALHOST_BYPASS); pinning a public-looking client
 # keeps every assertion below about the *configured-auth* path and not an
 # accidental loopback bypass — the same reason the old fixture leaned on
 # TestClient's non-loopback "testclient" host.

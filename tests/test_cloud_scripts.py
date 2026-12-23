@@ -31,20 +31,19 @@ args="$*"
 case "$args" in
   "compose version") ;;
   *" build") exit "${FAKE_BUILD:-0}" ;;
-  *" run "*" --entrypoint python odysseus - "*)
+  *" run "*" --entrypoint python odysseus docker/backup_database.py")
     while [ "$1" != "-v" ]; do shift; done
-    sed "s#\"/backups#\"${2%%:/backups*}#" > "$FAKE/program.py"
-    cd "$FAKE/app" && exec "$FAKE_PYTHON" "$FAKE/program.py" "${@: -1}" ;;
+    sed "s#\"/backups#\"${2%%:/backups*}#" "$FAKE_SOURCE/docker/backup_database.py" > "$FAKE/program.py"
+    cd "$FAKE/app" && exec "$FAKE_PYTHON" "$FAKE/program.py" ;;
   *" run --rm --no-deps odysseus true") cd "$FAKE/app" && exec "$FAKE_PYTHON" setup.py ;;
   *" up -d"*) ;;
   *" ps -q odysseus") [ "${FAKE_STATE:-}" = none ] || echo app1 ;;
   "inspect -f {{.State.Status}} {{.RestartCount}} app1")
     [ "${FAKE_STATE:-}" != grows ] || FAKE_STATE="running $(grep -c '^inspect' "$FAKE/calls")"
     echo "${FAKE_STATE:-running 0}" ;;
-  *" exec -T odysseus python -c "*)
+  *" exec -T odysseus python docker/app_answers.py")
     [ -n "${FAKE_PORT:-}" ] || exit 1
-    program="${args##* -c }"
-    exec "$FAKE_PYTHON" -c "${program/7000/$FAKE_PORT}" ;;
+    exec "$FAKE_PYTHON" -c "$(sed "s/7000/$FAKE_PORT/" "$FAKE_SOURCE/docker/app_answers.py")" ;;
   *" logs "*) echo "app log: the reason for the stop" ;;
   *) echo "stand-in docker: unknown call: $args" >&2; exit 99 ;;
 esac
@@ -74,7 +73,7 @@ class Server:
         self.backups = tree / "backups"
         self.variables = {
             "PATH": f"{programs}:{os.environ['PATH']}", "HOME": str(fake), "FAKE": str(fake),
-            "FAKE_PYTHON": sys.executable, "DATABASE_URL": "sqlite:///./data/app.db",
+            "FAKE_PYTHON": sys.executable, "FAKE_SOURCE": str(ROOT), "DATABASE_URL": "sqlite:///./data/app.db",
         }
 
     def run(self, *command, answers=None, **variables):
@@ -93,7 +92,7 @@ class Server:
     def steps(self):
         """The calls that change or ask something, in order, without repeats."""
         words = {" build": "build", "--entrypoint python": "backup", "odysseus true": "account",
-                 " up -d": "start", " exec -T odysseus python -c": "ask", " logs ": "log"}
+                 " up -d": "start", " exec -T odysseus python": "ask", " logs ": "log"}
         calls = (self.fake / "calls").read_text(encoding="utf-8")
         steps = [step for line in calls.splitlines() for word, step in words.items() if word in line]
         return [step for index, step in enumerate(steps) if steps[index - 1:index] != [step]]
@@ -101,14 +100,15 @@ class Server:
 
 @pytest.fixture
 def app_answers():
-    """A web server in place of the app. `wait` answers get a 503 before the first 200."""
+    """A web server in place of the app. `wait` answers get a 503 before the first `status`."""
     class Handler(http.server.BaseHTTPRequestHandler):
         wait = 0
+        status = 200
         asked = []
 
         def do_GET(self):
             self.asked.append(self.path)
-            self.send_response(200 if len(self.asked) > Handler.wait else 503)
+            self.send_response(Handler.status if len(self.asked) > Handler.wait else 503)
             self.end_headers()
 
         def log_message(self, *_args):
@@ -283,6 +283,45 @@ def test_update_says_when_there_is_no_database_yet(server, app_answers):
     assert done.returncode == 0, done.stdout
     assert "There is no database yet, so there is nothing to back up." in done.stdout
     assert not server.database.exists()
+
+
+@pytest.mark.parametrize("folder", [None, "other-data"])
+def test_the_update_stops_when_only_the_account_file_exists(server, folder):
+    data = server.database.parent if folder is None else server.fake / folder
+    data.mkdir(exist_ok=True)
+    (data / "auth.json").write_text("{}", encoding="utf-8")
+
+    done = server.update(**({} if folder is None else {"ODYSSEUS_DATA_DIR": str(data)}))
+
+    assert done.returncode == 1
+    assert "exists, but the database ./data/app.db is missing." in done.stdout
+    assert "The database backup failed. The update stops here." in done.stdout
+    assert server.steps() == ["build", "backup"]
+    assert not server.database.exists()
+
+
+@pytest.mark.parametrize(("status", "code"), [(200, 0), (302, 0), (500, 1)])
+def test_the_app_answers_with_login_on_and_off(server, app_answers, status, code):
+    app_answers.status = status
+    done = server.run(
+        "-c", "docker compose exec -T odysseus python docker/app_answers.py", FAKE_PORT=app_answers.port)
+    assert done.returncode == code
+    assert app_answers.asked == ["/login"]
+
+
+def test_the_windows_update_makes_the_same_backup(server, database):
+    """Its Docker command, with the folder that cmd would put in, on the stand-in."""
+    script = (ROOT / "update_windows.bat").read_text(encoding="utf-8")
+    [line] = [line for line in script.splitlines() if "backup_database.py" in line]
+    command = line.split(" || ")[0].replace("%CD%\\", f"{server.tree}/")
+    server.backups.mkdir()
+
+    done = server.run("-c", command)
+
+    assert done.returncode == 0, done.stdout
+    [backup] = server.backups.iterdir()
+    with closing(sqlite3.connect(backup)) as copy:
+        assert copy.execute("SELECT * FROM api_tokens").fetchall() == [("one", "owner")]
 
 
 def test_update_runs_the_version_that_it_pulled(server, database, app_answers):

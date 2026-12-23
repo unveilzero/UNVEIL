@@ -1313,13 +1313,6 @@ def _user(request: Request) -> Optional[str]:
         return u
     if _auth_disabled():
         return None
-    auth_mgr = getattr(request.app.state, "auth_manager", None)
-    if auth_mgr is not None and getattr(auth_mgr, "is_configured", False):
-        raise HTTPException(401, "Not authenticated")
-    client = getattr(request, "client", None)
-    host = (client.host if client else "") or ""
-    if host in ("127.0.0.1", "::1", "localhost", "testclient") or not host:
-        return None
     raise HTTPException(401, "Not authenticated")
 
 
