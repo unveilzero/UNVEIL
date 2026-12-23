@@ -253,6 +253,12 @@ def _effort_mode(model: str, raw_effort: Any) -> str:
 def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
     router = APIRouter(tags=["history"])
 
+    def _message_metadata(body: dict) -> Optional[dict]:
+        try:
+            return sanitize_client_message_metadata(body.get("metadata"))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     def _reserve_message_uploads(
         request: Request,
         content: Any,
@@ -473,7 +479,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             content = body.get("content", "")
             if not content:
                 raise HTTPException(400, "content is required")
-            metadata = sanitize_client_message_metadata(body.get("metadata"))
+            metadata = _message_metadata(body)
             # UNVEIL security layer: the text is read as it is stored.
             await _enforce_message_guard(
                 persistable_message_content(content, metadata), owner=get_current_user(request), session_id=session_id)
@@ -679,9 +685,8 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
     async def update_last_meta(request: Request, session_id: str):
         """Merge metadata into the last assistant message (e.g. save variants)."""
         _verify_session_owner(request, session_id)
+        meta_update = _message_metadata(await request.json()) or {}
         try:
-            body = await request.json()
-            meta_update = body.get("metadata", {})
             session = session_manager.get_session(session_id)
 
             # Update in-memory

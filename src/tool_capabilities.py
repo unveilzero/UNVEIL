@@ -17,7 +17,7 @@ from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
 from src.command_room import wire
-from src.tool_approval_scopes import CHAT_SESSION_APPROVAL_CONTEXT_MARKER
+from src.tool_approval_scopes import chat_session_grants_approval
 from src.tool_security import BUILTIN_EMAIL_TOOLS
 
 
@@ -1169,11 +1169,13 @@ class ToolRunSecurityContext:
     # surface (for example, TUI --yolo plus its authenticated host bridge).
     # This never authorizes personal, network, or deployment-local tools.
     unattended_tools: frozenset[str] = field(default_factory=frozenset)
-    # Task-scope approval sets this for the resumed in-memory run. Chat-scope
-    # approval is projected from the server-owned session history marker below.
+    # Task-scope approval sets this for the resumed in-memory run.
     # The bypass affects only this automatic gate; current tool policy, ownership,
     # workspace confinement, and execution/sandbox restrictions still apply.
     approval_gate_bypassed: bool = False
+    # The chat whose signed chat-session approval covers this run. The gate
+    # checks the signature for each decision. None: no such approval applies.
+    approval_session: Any = None
     explicit_untrusted_seen: bool = False
     prompt_external_untrusted_seen: bool = False
 
@@ -1189,17 +1191,8 @@ class ToolRunSecurityContext:
             self.prompt_external_untrusted_seen = True
 
     def observe_messages(self, messages: Iterable[dict]) -> None:
-        """Apply server-owned chat scope and promote untrusted prompt context."""
+        """Promote untrusted prompt context. A message never grants an approval."""
         message_list = list(messages or ())
-        if any(
-            isinstance(message, dict)
-            and isinstance(message.get("metadata"), dict)
-            and message["metadata"].get(
-                CHAT_SESSION_APPROVAL_CONTEXT_MARKER
-            ) is True
-            for message in message_list
-        ):
-            self.approval_gate_bypassed = True
         for message in message_list:
             if not isinstance(message, dict):
                 continue
@@ -1229,6 +1222,8 @@ class ToolRunSecurityContext:
         if isinstance(tool_name, str) and tool_name in self.unattended_tools:
             return ToolGateDecision(True)
         if not self.external_untrusted_context_seen:
+            return ToolGateDecision(True)
+        if chat_session_grants_approval(self.approval_session):
             return ToolGateDecision(True)
 
         # Scoped continuation exception for explicitly declared local MCP tools:

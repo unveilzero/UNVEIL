@@ -12,7 +12,6 @@ import pytest
 import src.tool_capabilities as tool_capabilities
 from core.models import ChatMessage, Session
 from src.tool_approval_scopes import (
-    CHAT_SESSION_APPROVAL_CONTEXT_MARKER,
     ToolApprovalScope,
     stamp_chat_session_grant,
 )
@@ -140,13 +139,7 @@ def test_allow_for_chat_session_applies_to_later_turns_in_only_that_chat():
         history=history,
     )
 
-    messages = session.get_context_messages()
-    assert messages[-1]["metadata"][CHAT_SESSION_APPROVAL_CONTEXT_MARKER] is True
-    assert history[-1].metadata is None
-
-    future_turn = ToolRunSecurityContext(external_untrusted_context_seen=True)
-    future_turn.observe_messages(messages)
-    assert future_turn.approval_gate_bypassed is True
+    future_turn = ToolRunSecurityContext(external_untrusted_context_seen=True, approval_session=session)
     assert future_turn.decision_for("bash").allowed is True
 
     # The persisted card is bound to its original chat id, so a fork/copy does
@@ -158,12 +151,7 @@ def test_allow_for_chat_session_applies_to_later_turns_in_only_that_chat():
         model="test",
         history=history,
     )
-    other_messages = other_session.get_context_messages()
-    assert CHAT_SESSION_APPROVAL_CONTEXT_MARKER not in (
-        other_messages[-1].get("metadata") or {}
-    )
-    other_turn = ToolRunSecurityContext(external_untrusted_context_seen=True)
-    other_turn.observe_messages(other_messages)
+    other_turn = ToolRunSecurityContext(external_untrusted_context_seen=True, approval_session=other_session)
     assert other_turn.decision_for("bash").allowed is False
 
 
@@ -195,10 +183,8 @@ def test_deny_executes_nothing_and_grants_no_task_or_chat_scope():
             ChatMessage("user", "another request"),
         ],
     )
-    messages = session.get_context_messages()
-    assert CHAT_SESSION_APPROVAL_CONTEXT_MARKER not in (
-        messages[-1].get("metadata") or {}
-    )
+    later_turn = ToolRunSecurityContext(external_untrusted_context_seen=True, approval_session=session)
+    assert later_turn.decision_for("bash").allowed is False
 
 
 def test_private_continuation_state_is_canonical_bounded_and_digest_bound():
@@ -325,7 +311,6 @@ def test_route_context_agent_frontend_and_cache_bust_wire_the_contract():
     index = (root / "static/index.html").read_text(encoding="utf-8")
     approvals = (root / "src/tool_approvals.py").read_text(encoding="utf-8")
     capabilities = (root / "src/tool_capabilities.py").read_text(encoding="utf-8")
-    models = (root / "core/models.py").read_text(encoding="utf-8")
 
     assert 'decision not in {"approve", "approve_task", "deny"}' in route
     assert "set(pending_tool_approval.selected_tools)" in route
@@ -353,8 +338,8 @@ def test_route_context_agent_frontend_and_cache_bust_wire_the_contract():
     assert '"label": "Allow for this task"' in approvals
     assert '"label": "Allow for this chat session"' in approvals
     assert "scope_for_decision(normalized_decision)" in approvals
-    assert "CHAT_SESSION_APPROVAL_CONTEXT_MARKER" in capabilities
-    assert "CHAT_SESSION_APPROVAL_CONTEXT_MARKER" in models
+    assert "chat_session_grants_approval(self.approval_session)" in capabilities
+    assert "approval_session=None if incognito else sess" in route
 
     def version(source: str, module: str) -> str:
         match = re.search(rf"(?:\./js/|\./|/static/js/){module}\.js\?v=([^'\"<]+)", source)

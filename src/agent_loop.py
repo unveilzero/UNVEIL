@@ -21264,6 +21264,7 @@ async def stream_agent_loop(
     client_runtime_context: Optional[Dict[str, Any]] = None,
     _is_teacher_run: bool = False,
     history_session=None,
+    approval_session=None,
     defer_context_shaping: bool = False,
     external_tool_schemas: Optional[List[Dict[str, Any]]] = None,
     force_textual_tool_transport: bool = False,
@@ -21338,6 +21339,7 @@ async def stream_agent_loop(
             active_document=active_document,
             active_email=active_email,
             history_session=history_session,
+            approval_session=approval_session,
             external_untrusted_context_seen=external_untrusted_context_seen,
             workspace=workspace,
             client_runtime_context=client_runtime_context,
@@ -21435,6 +21437,7 @@ async def stream_agent_loop(
             or messages_contain_external_untrusted_context(messages)
         ),
         approval_gate_bypassed=_tool_approval_gate_bypassed(exact_approval),
+        approval_session=approval_session,
     )
     _has_tui_host_bridge = _tui_host_bridge_is_usable(client_runtime_context)
     if (
@@ -38377,6 +38380,7 @@ async def stream_agent_loop(
             student_reply=full_response,
             owner=owner,
             session_id=session_id,
+            approval_session=approval_session,
             workspace=workspace,
             disabled_tools=set(disabled_tools) | _caller_hard_denials,
             tool_policy=tool_policy,

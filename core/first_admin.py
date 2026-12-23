@@ -9,8 +9,8 @@ import json
 import os
 import re
 
-from core.auth import PASSWORD_MAX_BYTES, RESERVED_USERNAMES, AuthManager
-from src.constants import AUTH_FILE, PASSWORD_MIN_LENGTH
+from core.auth import RESERVED_USERNAMES, AuthManager, password_problem
+from src.constants import AUTH_FILE
 
 _BCRYPT_HASH = re.compile(r"\$2[abxy]\$\d\d\$[./A-Za-z0-9]{53}")
 
@@ -62,17 +62,9 @@ def create_first_admin(username: str, password: str, auth_path: str = AUTH_FILE)
     """Create the account file with one admin. Return the stored user name."""
     if os.path.lexists(auth_path):
         raise FirstAdminError(f"The account file {auth_path} already exists.")
-    if len(password) < PASSWORD_MIN_LENGTH:
-        raise FirstAdminError(f"The password must have at least {PASSWORD_MIN_LENGTH} characters.")
-    try:
-        size = len(password.encode("utf-8"))
-    except UnicodeEncodeError:
-        raise FirstAdminError("The password has a character that cannot be stored.") from None
-    if size > PASSWORD_MAX_BYTES:
-        raise FirstAdminError(
-            f"The password must have at most {PASSWORD_MAX_BYTES} bytes. "
-            "Letters with accents and symbols can use more than one byte."
-        )
+    problem = password_problem(password)
+    if problem:
+        raise FirstAdminError(problem)
     try:
         created = AuthManager(auth_path).create_user(username, password, is_admin=True)
     except OSError as error:

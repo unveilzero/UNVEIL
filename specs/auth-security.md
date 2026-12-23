@@ -71,6 +71,8 @@ No HTTP request creates an account without a login. `setup.py` creates the first
 
 A login request has at most 4096 bytes (`LOGIN_MAX_BODY_BYTES`). A larger one gets `413` before the body is read into memory. A wrong user name and a wrong password give the same `401` answer after one bcrypt check. A password of more than 72 bytes never matches. `tests/test_login_request.py` covers these rules.
 
+A new password has at least 8 characters and at most 72 bytes. `core.auth.password_problem()` holds this rule for the first admin account and for the three routes that set a password. A refusal is a `400` with the reason. `tests/test_account_rules.py` covers it.
+
 Login issues an `HttpOnly`, `SameSite=Lax` cookie with a seven-day max age when "remember" is enabled. `_secure_cookie()` (`routes/auth_routes.py`) decides the `Secure` attribute: an explicit `SECURE_COOKIES` of `true` or `false` is authoritative, and any other value, including unset and the present-but-empty value docker-compose injects, derives it from the request, marking the cookie `Secure` when the connection scheme or the first `X-Forwarded-Proto` hop is https. TOTP is checked before session issuance. Logout, password changes, user deletion, rename flows, expired sessions, and deleted-user sessions must keep revocation/migration behavior intact.
 
 Deleting a user revokes that user's browser sessions.
@@ -163,7 +165,7 @@ Native filesystem operations use `src.path_confinement` and `src.agent_runtime.r
 
 ## Chat Grants And Public Error Details
 
-Resolved persistent chat grants are HMAC signed and checked; client metadata removes authority-bearing fields. Parent/child task and teacher authority intersects. The automatic high-impact gate defaults on, disabled only by explicit normalized false values; stale threat-model prose describing unrestricted model filesystem access is not the current native contract.
+Resolved persistent chat grants are HMAC signed. The gate checks the signature in the chat history for each decision (`chat_session_grants_approval()`), and a message never carries a grant. When a compaction replaces the card with a summary, the approval ends and the gate asks again. The three routes that accept message metadata take only an object and remove the server-owned fields. Parent/child task and teacher authority intersects. The automatic high-impact gate defaults on, disabled only by explicit normalized false values; stale threat-model prose describing unrestricted model filesystem access is not the current native contract.
 
 Local-first URL checks classify IPv4-mapped addresses by embedded IPv4 and decode exactly `64:ff9b::/96` with strict embedded-target policy, even when the caller allows private services. Other translation prefixes receive no inferred exemption. IPv6 loopback is checked before reserved-address denial and follows the configured private policy. Mail connection helpers validate the resolved address set and pin actual TCP connection; scholarly metadata validation does not inherit that stronger transport claim.
 

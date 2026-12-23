@@ -74,6 +74,7 @@ async def _drain_agent(sess, messages, request_authority=None):
         headers=getattr(sess, "headers", None),
         context_length=getattr(sess, "context_length", 0) or 0,
         session_id=sess.id,
+        approval_session=sess,
         max_rounds=_FOLLOWUP_MAX_ROUNDS,
         owner=getattr(sess, "owner", None),
         workspace=request_authority.workspace or None if request_authority is not None else None,

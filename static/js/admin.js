@@ -190,7 +190,8 @@ async function loadUsers() {
       const passwordBtn = row.querySelector('[data-adm-reset-password]');
       passwordBtn?.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const options = { title: 'Change password', inputType: 'password', maxLength: 72 };
+        // The server checks the length and gives the reason for a refusal.
+        const options = { title: 'Change password', inputType: 'password', maxLength: 1024 };
         const password = await uiModule.styledPrompt(`New password for "${u.username}". Their existing sessions will be signed out.`, options);
         if (password === null) return;
         const confirmation = await uiModule.styledPrompt('Confirm the new password', options);

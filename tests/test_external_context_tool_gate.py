@@ -1388,7 +1388,7 @@ def test_approval_pause_does_not_trigger_teacher_takeover(monkeypatch):
     )
 
 
-def test_teacher_takeover_inherits_the_taint_of_the_run(monkeypatch):
+def test_teacher_takeover_inherits_the_taint_and_the_chat_of_the_run(monkeypatch):
     from src.prompt_security import untrusted_context_message
 
     import src.agent_loop as agent_loop
@@ -1414,6 +1414,7 @@ def test_teacher_takeover_inherits_the_taint_of_the_run(monkeypatch):
         yield "data: [DONE]\n\n"
 
     captured = {}
+    chat = object()
 
     async def capture_teacher(*args, **kwargs):
         captured.update(kwargs)
@@ -1431,11 +1432,13 @@ def test_teacher_takeover_inherits_the_taint_of_the_run(monkeypatch):
                 untrusted_context_message("stored context", "untrusted"),
             ],
             session_id="session-1",
+            approval_session=chat,
             max_rounds=1,
         )
     )
 
     assert captured["external_untrusted_context_seen"] is True
+    assert captured["approval_session"] is chat
 
 
 def test_frontend_tool_approval_uses_opaque_id_and_fixed_decisions():

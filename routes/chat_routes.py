@@ -4689,6 +4689,7 @@ def setup_chat_routes(
                         active_email=active_email_ctx,
                         session_id=session,
                         history_session=sess,
+                        approval_session=None if incognito else sess,
                         disabled_tools=disabled_tools if disabled_tools else None,
                         tool_policy=tool_policy,
                         owner=_user,

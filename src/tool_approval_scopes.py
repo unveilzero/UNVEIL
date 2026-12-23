@@ -1,4 +1,4 @@
-"""Shared wire values and scope markers for tool approval continuations."""
+"""Shared wire values, signatures and scopes for tool approval continuations."""
 
 from __future__ import annotations
 
@@ -17,13 +17,8 @@ TASK_APPROVAL_DECISION = "approve_task"
 CHAT_SESSION_APPROVAL_DECISION = "approve"
 DENY_APPROVAL_DECISION = "deny"
 
-# Session.get_context_messages() adds this server-owned marker only when the
-# session history contains a matching, resolved chat-session approval.
-CHAT_SESSION_APPROVAL_CONTEXT_MARKER = "_tool_approval_chat_session_granted"
-
-# The server's proof that IT resolved this approval. More than one route
-# writes caller-supplied metadata into session history, so a client can write
-# the shape of a resolved card directly; only the server can produce this.
+# The server signature on a card that the server resolved. Only a card with
+# this signature counts as a chat-session approval.
 CHAT_SESSION_APPROVAL_SIGNATURE_FIELD = "_server_grant"
 
 
@@ -62,26 +57,24 @@ def sign_chat_session_grant(
     return hmac.new(key, payload.encode("utf-8"), sha256).hexdigest()
 
 
-# Message-metadata keys the server writes and a caller never should. Both are
-# read back as authority: ``tool_events`` carries the approval cards, and the
-# context marker is projected onto a turn once a grant is found.
+# Message-metadata keys that a caller never writes. ``tool_events`` carries the
+# approval cards. No code reads the second key; versions before this one did,
+# so it stays out of the stored data.
 _SERVER_OWNED_METADATA_KEYS = (
     "tool_events",
-    CHAT_SESSION_APPROVAL_CONTEXT_MARKER,
+    "_tool_approval_chat_session_granted",
 )
 
 
 def sanitize_client_message_metadata(metadata):
-    """Drop server-owned keys from a caller-supplied message metadata blob.
+    """Return the message metadata of a request without the server-owned keys.
 
-    Routes that persist a message on the caller's behalf accept this blob
-    verbatim, which lets a caller write the shape of a resolved approval into
-    its own transcript. The grant check verifies a signature, so this is not
-    the control that closes that path; it keeps the state out of the
-    transcript in the first place. Anything else in the blob is left alone.
+    None stays None. Any other value that is not an object raises ValueError.
     """
+    if metadata is None:
+        return None
     if not isinstance(metadata, dict):
-        return metadata
+        raise ValueError("message metadata must be an object")
     if not any(key in metadata for key in _SERVER_OWNED_METADATA_KEYS):
         return metadata
     return {
@@ -140,6 +133,38 @@ def verify_chat_session_grant(
     if expected is None:
         return False
     return hmac.compare_digest(signature, expected)
+
+
+def chat_session_grants_approval(session: object) -> bool:
+    """Whether the history of this chat holds a grant that the server signed.
+
+    The tool gate calls this for its decision. The answer is never written
+    into message data.
+    """
+    session_id = str(getattr(session, "id", None) or "")
+    if not session_id:
+        return False
+    for message in reversed(getattr(session, "history", None) or []):
+        metadata = getattr(message, "metadata", None)
+        tool_events = metadata.get("tool_events") if isinstance(metadata, dict) else None
+        if not isinstance(tool_events, list):
+            continue
+        for event in reversed(tool_events):
+            ask_user = event.get("ask_user") if isinstance(event, dict) else None
+            if (
+                isinstance(ask_user, dict)
+                and ask_user.get("kind") == "tool_approval"
+                and ask_user.get("resolved") == CHAT_SESSION_APPROVAL_DECISION
+                and str(ask_user.get("session_id") or "") == session_id
+                and verify_chat_session_grant(
+                    ask_user.get(CHAT_SESSION_APPROVAL_SIGNATURE_FIELD),
+                    session_id,
+                    ask_user.get("approval_id"),
+                    CHAT_SESSION_APPROVAL_DECISION,
+                )
+            ):
+                return True
+    return False
 
 
 class ToolApprovalScope(str, Enum):

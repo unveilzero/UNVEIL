@@ -5623,7 +5623,8 @@ from src.agent_runtime.authority import MISSING_AUTHORITY, with_request_authorit
 @with_request_authority
 async def stream_preview(*, endpoint_url, model, messages, headers, turn_contract,
                          session_id, owner, disabled_tools, tool_policy,
-                         history_session=None, external_untrusted_context_seen=False,
+                         history_session=None, approval_session=None,
+                         external_untrusted_context_seen=False,
                          active_document=None, active_email=None, workspace=None,
                          client_runtime_context=None, max_tokens=768, max_rounds=8,
                          max_tool_calls=0,
@@ -5862,6 +5863,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
         unattended_tools=(
             NATIVE_WORKSPACE_TOOLS if native_workspace_enabled else frozenset()
         ),
+        approval_session=approval_session,
     )
     security.observe_messages(messages)
     executions, policy_decisions, calls, first_token = [], [], 0, None

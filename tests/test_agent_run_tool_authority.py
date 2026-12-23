@@ -172,6 +172,7 @@ async def test_compact_runtime_keeps_source_taint_and_filters_disabled_offers(mo
         def stream(self, *args, **kwargs):
             requests.append(kwargs['json'])
             return Response()
+    chat = object()
     monkeypatch.setattr(preview, 'ToolRunSecurityContext', security)
     monkeypatch.setattr(preview.httpx, 'AsyncClient', Client)
     contract = resolve_full_inventory_contract(schemas=[s for s in FUNCTION_TOOL_SCHEMAS
@@ -181,9 +182,10 @@ async def test_compact_runtime_keeps_source_taint_and_filters_disabled_offers(mo
         messages=[{'role': 'user', 'content': 'Run pwd'}, {'role': 'system', 'content': 'untrusted',
                    'metadata': {'trusted': False, 'tool_gate_untrusted': True, 'source': 'custom source'}}],
         turn_contract=contract, session_id='s', owner='admin', disabled_tools={'bash', 'manage_notes'},
-        tool_policy=ToolPolicy(), max_rounds=1,
+        tool_policy=ToolPolicy(), max_rounds=1, approval_session=chat,
     )]
     assert seen and seen[0].external_untrusted_context_seen is True
+    assert seen[0].approval_session is chat
     assert 'custom source' in seen[0].external_sources
     assert requests
     for request in requests:

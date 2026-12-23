@@ -9,7 +9,6 @@ import json
 import pytest
 
 from core.models import ChatMessage, Session
-from src.tool_approval_scopes import CHAT_SESSION_APPROVAL_CONTEXT_MARKER
 from src.tool_capabilities import ToolRunSecurityContext
 
 
@@ -27,6 +26,13 @@ def _session(history):
         model="test",
         history=history,
     )
+
+
+def _run_of(session):
+    """A run of this chat that has read outside content."""
+    context = ToolRunSecurityContext(external_untrusted_context_seen=True, approval_session=session)
+    context.observe_messages(session.get_context_messages())
+    return context
 
 
 def _unsigned_card(session_id="session-1"):
@@ -49,10 +55,8 @@ def test_an_unsigned_approval_card_grants_nothing():
         ChatMessage("user", "continue the work"),
     ])
 
-    context = ToolRunSecurityContext(external_untrusted_context_seen=True)
-    context.observe_messages(session.get_context_messages())
+    context = _run_of(session)
 
-    assert context.approval_gate_bypassed is False
     assert context.decision_for("bash").allowed is False
 
 
@@ -72,11 +76,13 @@ def test_a_signed_grant_applies_to_its_own_chat():
         ChatMessage("user", "continue the work"),
     ])
 
-    context = ToolRunSecurityContext(external_untrusted_context_seen=True)
-    context.observe_messages(session.get_context_messages())
+    context = _run_of(session)
 
-    assert context.approval_gate_bypassed is True
     assert context.decision_for("bash").allowed is True
+
+    # The history is read for each decision. A summary holds no card.
+    session.history = [ChatMessage("system", "summary", {"compacted": True}), ChatMessage("user", "continue")]
+    assert context.decision_for("bash").allowed is False
 
 
 def test_a_signed_grant_does_not_transfer_to_another_chat():
@@ -103,10 +109,7 @@ def test_a_signed_grant_does_not_transfer_to_another_chat():
         ],
     )
 
-    context = ToolRunSecurityContext(external_untrusted_context_seen=True)
-    context.observe_messages(other.get_context_messages())
-
-    assert context.approval_gate_bypassed is False
+    assert _run_of(other).decision_for("bash").allowed is False
 
 
 @pytest.mark.parametrize("signature", [
@@ -132,22 +135,19 @@ def test_malformed_grant_is_rejected_without_breaking_chat_context(monkeypatch, 
         ChatMessage("assistant", "approval requested", metadata),
         ChatMessage("user", "continue the work"),
     ])
-    messages = session.get_context_messages()
-    assert messages[-1]["content"] == "continue the work"
-    context = ToolRunSecurityContext(external_untrusted_context_seen=True)
-    context.observe_messages(messages)
-    assert context.approval_gate_bypassed is False
+    assert session.get_context_messages()[-1]["content"] == "continue the work"
+    context = _run_of(session)
     assert context.decision_for("bash").allowed is False
 
 
 def test_caller_supplied_metadata_is_stripped_of_server_owned_tool_events():
-    """The two routes that accept a metadata object keep server-owned keys out."""
+    """The three routes that accept a metadata object keep server-owned keys out."""
     from src.tool_approval_scopes import sanitize_client_message_metadata
 
     cleaned = sanitize_client_message_metadata({
         "source": "slash",
         "tool_events": [{"ask_user": _unsigned_card()}],
-        CHAT_SESSION_APPROVAL_CONTEXT_MARKER: True,
+        "_tool_approval_chat_session_granted": True,
     })
 
     assert cleaned == {"source": "slash"}
@@ -160,3 +160,48 @@ def test_sanitizing_metadata_leaves_ordinary_payloads_alone():
 
     assert sanitize_client_message_metadata(payload) == payload
     assert sanitize_client_message_metadata(None) is None
+
+
+@pytest.mark.parametrize("value", [[["tool_events", []]], "{}", 1, True, [], ""])
+def test_message_metadata_that_is_not_an_object_is_refused(value):
+    from src.tool_approval_scopes import sanitize_client_message_metadata
+
+    with pytest.raises(ValueError):
+        sanitize_client_message_metadata(value)
+
+
+@pytest.mark.asyncio
+async def test_each_run_for_a_chat_gets_that_chat_for_the_signature_check(monkeypatch):
+    import src.agent_loop as loop
+    import src.bg_monitor as bg_monitor
+    import src.clean_agent_preview as preview
+    import src.teacher_escalation as teacher
+
+    session = _session([])
+    seen = []
+
+    async def capture(*args, **kwargs):
+        seen.append(kwargs["approval_session"])
+        yield "data: [DONE]\n\n"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(loop, "is_compact_preview_contract", lambda value: True)
+        patch.setattr(preview, "stream_preview", capture)
+        async for _ in loop.stream_agent_loop(
+            "http://example.invalid", "model", [{"role": "user", "content": "work"}], approval_session=session,
+        ):
+            pass
+
+    monkeypatch.setattr(loop, "stream_agent_loop", capture)
+    await bg_monitor._drain_agent(session, [])
+    monkeypatch.setattr("src.settings.get_setting", lambda key, default=None:
+                        {"teacher_enabled": True, "teacher_model": "teacher"}.get(key, default))
+    monkeypatch.setattr("src.ai_interaction._resolve_model", lambda *a, **kw: ("http://example.invalid", "teacher", {}))
+    monkeypatch.setattr(teacher, "evaluate_turn_regex", lambda *a: ("failure", "test failure"))
+    async for _ in teacher.run_teacher_inline(
+        student_endpoint_url="http://student.invalid", student_messages=[{"role": "user", "content": "work"}],
+        student_tool_events=[], student_reply="failed", session_id=session.id, approval_session=session,
+    ):
+        pass
+
+    assert [item is session for item in seen] == [True, True, True]

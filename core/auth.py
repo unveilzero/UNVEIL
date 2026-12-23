@@ -69,6 +69,23 @@ def _hash_password(password: str) -> str:
 # bcrypt works on 72 bytes at most.
 PASSWORD_MAX_BYTES = 72
 
+
+def password_problem(password: str) -> Optional[str]:
+    """Why this text cannot be a new password, or None if it can."""
+    if len(password) < PASSWORD_MIN_LENGTH:
+        return f"The password must have at least {PASSWORD_MIN_LENGTH} characters."
+    try:
+        size = len(password.encode("utf-8"))
+    except UnicodeEncodeError:
+        return "The password has a character that cannot be stored."
+    if size > PASSWORD_MAX_BYTES:
+        return (
+            f"The password must have at most {PASSWORD_MAX_BYTES} bytes. "
+            "Letters with accents and symbols can use more than one byte."
+        )
+    return None
+
+
 # Stands in for the stored hash when the user name has no account. It has the
 # cost of a new hash, and no password matches it.
 _NO_ACCOUNT_HASH = "$2b$12$" + "." * 53
