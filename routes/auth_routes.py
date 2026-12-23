@@ -79,6 +79,9 @@ class ResetUserPasswordRequest(BaseModel):
 
 SESSION_COOKIE = "odysseus_session"
 
+# Room for a user name, a password and a code. A larger request gets a 413.
+LOGIN_MAX_BODY_BYTES = 4096
+
 
 def _secure_cookie(request: Request) -> bool:
     """Decide the ``Secure`` attribute of the session cookie.
@@ -131,7 +134,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(403, "Admin only")
         return user
 
-    @router.post("/login")
+    @router.post("/login", max_body_size=LOGIN_MAX_BODY_BYTES)
     async def login(body: LoginRequest, request: Request, response: Response):
         if not _login_limiter.check(request.client.host):
             raise HTTPException(429, "Too many requests — try again later")

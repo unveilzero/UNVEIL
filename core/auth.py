@@ -66,8 +66,19 @@ def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
+# bcrypt works on 72 bytes at most.
+PASSWORD_MAX_BYTES = 72
+
+# Stands in for the stored hash when the user name has no account. It has the
+# cost of a new hash, and no password matches it.
+_NO_ACCOUNT_HASH = "$2b$12$" + "." * 53
+
+
 def _verify_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    """Check a password. Each call does the bcrypt work once, for any password."""
+    data = password.encode("utf-8", "surrogatepass")
+    matches = bcrypt.checkpw(data[:PASSWORD_MAX_BYTES], hashed.encode("utf-8"))
+    return matches and len(data) <= PASSWORD_MAX_BYTES
 
 
 class SetAdminResult(enum.Enum):
@@ -535,9 +546,9 @@ class AuthManager:
 
     def verify_password(self, username: str, password: str) -> bool:
         username = username.strip().lower()
-        if username not in self.users:
-            return False
-        return _verify_password(password, self.users[username]["password_hash"])
+        user = self.users.get(username)
+        hashed = user["password_hash"] if user else _NO_ACCOUNT_HASH
+        return _verify_password(password, hashed) and user is not None
 
     def create_session(self, username: str, password: str) -> Optional[str]:
         """Verify credentials and return a session token, or None."""

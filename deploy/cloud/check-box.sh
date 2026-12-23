@@ -8,9 +8,9 @@
 # records of the proxy. Nothing is changed.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-compose=(docker compose --env-file deploy/cloud/.env -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml)
+. deploy/cloud/lib.sh
 
-"${compose[@]}" exec -T odysseus python - <<'PY' || exit 1
+compose exec -T odysseus python - <<'PY' || exit 1
 import os, subprocess, sys
 
 from src import containment
@@ -91,7 +91,7 @@ print("RESULT:", "a command reaches only the hosts that it named." if unnamed_re
 sys.exit(0 if unlisted_refused and unnamed_refused else 1)
 PY
 
-room_id="$("${compose[@]}" ps -q room)"
+room_id="$(compose ps -q room)"
 if [ -z "$room_id" ]; then
   echo "RESULT: PROBLEM, the room container was not found. Send this output."
   exit 1
@@ -104,7 +104,7 @@ for network in $(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networ
 done
 echo "RESULT: the room container is only on networks with no route out."
 
-exit_id="$("${compose[@]}" ps -q exit)"
+exit_id="$(compose ps -q exit)"
 if [ -z "$exit_id" ]; then
   echo "RESULT: PROBLEM, the exit proxy container was not found. Send this output."
   exit 1
@@ -124,4 +124,4 @@ echo "RESULT: the exit proxy is on its own network only."
 echo "Hosts on the exit list:"
 grep -Ev '^[[:space:]]*(#|$)' deploy/cloud/exit/hosts.txt || echo "  (none: no command can get out)"
 echo "Last records of the exit proxy:"
-"${compose[@]}" exec -T exit tail -n 5 /var/lib/unveil-exit/records.jsonl 2>/dev/null || echo "  (no record yet)"
+compose exec -T exit tail -n 5 /var/lib/unveil-exit/records.jsonl 2>/dev/null || echo "  (no record yet)"

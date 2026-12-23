@@ -219,7 +219,9 @@ class _InteractiveActivityMiddleware(_BaseHTTPMiddleware):
         from src.interactive_gate import should_track_interactive_request, track_interactive_request
 
         path = request.url.path or ""
-        if not should_track_interactive_request(path, request.method):
+        # Foreground use is use by a person who is logged in.
+        logged_in = not AUTH_ENABLED or getattr(request.state, "current_user", None) is not None
+        if not logged_in or not should_track_interactive_request(path, request.method):
             return await call_next(request)
         async def _stop_background():
             try:

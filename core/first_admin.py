@@ -9,11 +9,8 @@ import json
 import os
 import re
 
-from core.auth import RESERVED_USERNAMES, AuthManager
+from core.auth import PASSWORD_MAX_BYTES, RESERVED_USERNAMES, AuthManager
 from src.constants import AUTH_FILE, PASSWORD_MIN_LENGTH
-
-# bcrypt works on 72 bytes at most.
-PASSWORD_MAX_BYTES = 72
 
 _BCRYPT_HASH = re.compile(r"\$2[abxy]\$\d\d\$[./A-Za-z0-9]{53}")
 

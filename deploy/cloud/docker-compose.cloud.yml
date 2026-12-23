@@ -1,7 +1,7 @@
 # UNVEIL on a cloud server, reachable over HTTPS.
 #
-#   docker compose --env-file deploy/cloud/.env \
-#     -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml up -d --build
+#   bash deploy/cloud/setup.sh   (first start)
+#   bash update.sh               (update)
 #
 # This overlay puts Caddy in front of the app (automatic HTTPS certificates)
 # and pins the settings an internet-facing server must have. The app itself
@@ -20,7 +20,6 @@ services:
       - UNVEIL_SHARE_ADMIN_MODELS=false
       - ALLOWED_ORIGINS=https://${UNVEIL_DOMAIN:?Set UNVEIL_DOMAIN in deploy/cloud/.env}
       - OAUTH_REDIRECT_BASE_URL=https://${UNVEIL_DOMAIN}
-      - ODYSSEUS_ADMIN_PASSWORD=${ODYSSEUS_ADMIN_PASSWORD:?Set ODYSSEUS_ADMIN_PASSWORD in deploy/cloud/.env}
       # Security layer: enforced, with the audit key supplied from outside the data volume.
       - UNVEIL_AUDIT_KEY=${UNVEIL_AUDIT_KEY:?Set UNVEIL_AUDIT_KEY in deploy/cloud/.env}
       # Commands an agent runs are handed to the command room below. Without

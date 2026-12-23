@@ -4,16 +4,16 @@
 #   git clone https://github.com/unveilzero/UNVEIL.git && cd UNVEIL
 #   bash deploy/cloud/setup.sh
 #
-# Asks for the domain, creates the admin password and the audit key, writes
-# deploy/cloud/.env (readable only by you), and starts everything.
+# Asks for the domain, writes deploy/cloud/.env (readable only by you) with a
+# new audit key, asks for the first admin password and starts everything.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-ENV_FILE="deploy/cloud/.env"
+. deploy/cloud/lib.sh
 
 if [ -e "$ENV_FILE" ]; then
   echo "$ENV_FILE already exists. To start with the existing settings, run:"
-  echo "  docker compose --env-file $ENV_FILE -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml up -d --build"
+  echo "  bash update.sh"
   exit 1
 fi
 if [ -z "${UNVEIL_SETUP_DRY_RUN:-}" ]; then
@@ -32,14 +32,14 @@ if ! printf '%s' "$DOMAIN" | grep -Eq '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{
   exit 1
 fi
 
-ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
 AUDIT_KEY="$(openssl rand -hex 32)"
 ROOM_TOKEN="$(openssl rand -hex 32)"
 
 umask 077
+# Without an admin account there is nothing to keep: setup can then run again.
+trap 'rm -f "$ENV_FILE"' EXIT
 cat > "$ENV_FILE" <<ENV
 UNVEIL_DOMAIN=$DOMAIN
-ODYSSEUS_ADMIN_PASSWORD=$ADMIN_PASSWORD
 UNVEIL_AUDIT_KEY=$AUDIT_KEY
 UNVEIL_ROOM_TOKEN=$ROOM_TOKEN
 ENV
@@ -47,21 +47,32 @@ chmod 600 "$ENV_FILE"
 
 echo
 echo "Settings written to $ENV_FILE"
-if [ -z "${UNVEIL_SETUP_DRY_RUN:-}" ]; then
-  echo "Building and starting UNVEIL. The first build takes several minutes."
-  docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml up -d --build
+if [ -n "${UNVEIL_SETUP_DRY_RUN:-}" ]; then
+  trap - EXIT
+  echo "This was a dry run. Nothing was started."
+  exit 0
 fi
 
-cat <<DONE
+echo "Building UNVEIL. The first build takes several minutes. Then you choose the admin password."
+compose build
+# The container asks for the account on this terminal and stores only a hash
+# of the password. The password is in no file and in no container setting.
+if ! compose run --rm --no-deps odysseus true; then
+  echo "There is no admin account. Nothing was started. Run setup.sh again." >&2
+  exit 1
+fi
+trap - EXIT
 
-UNVEIL is starting at:  https://$DOMAIN
-Sign in as:             admin
-First password:         $ADMIN_PASSWORD
+cat <<KEY
 
-Write these down now. They are not shown again.
+Write this down now. It is not shown again.
   Audit key:            $AUDIT_KEY
 
 Keep a copy of the audit key somewhere other than this server.
-Change the admin password after your first sign-in.
+
+KEY
+start_and_wait
+cat <<DONE
+UNVEIL answers on this server. Open:  https://$DOMAIN
 The address must already point at this server, or the HTTPS certificate cannot be issued.
 DONE

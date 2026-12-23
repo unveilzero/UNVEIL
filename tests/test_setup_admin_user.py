@@ -9,6 +9,8 @@ from pathlib import Path
 import bcrypt
 import pytest
 
+from tests.helpers.terminal import run_in_terminal
+
 ROOT = Path(__file__).resolve().parents[1]
 PASSWORD = "a-long-password"
 
@@ -21,30 +23,6 @@ def tree(tmp_path_factory):
     for name in ("core", "src"):
         shutil.copytree(ROOT / name, target / name, ignore=shutil.ignore_patterns("__pycache__"))
     return target
-
-
-def _run_in_terminal(command, answers, **options):
-    """Run `command` in a pseudo terminal. Answer each prompt when it appears."""
-    import pty
-
-    keyboard, terminal = pty.openpty()
-    with subprocess.Popen(
-        command, stdin=terminal, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        start_new_session=True, **options,
-    ) as process:
-        os.close(terminal)
-        output = b""
-        for prompt, answer in answers:
-            shown = b""
-            while prompt.encode() not in shown:
-                byte = process.stdout.read(1)
-                assert byte, (output + shown).decode()
-                shown += byte
-            output += shown
-            os.write(keyboard, answer.encode())
-        output += process.stdout.read()
-    os.close(keyboard)
-    return subprocess.CompletedProcess(command, process.returncode, output.decode())
 
 
 @pytest.fixture
@@ -63,7 +41,7 @@ def run_setup(tree, tmp_path):
         }
         command, options = [sys.executable, "setup.py"], {"cwd": tree, "env": {**env, **variables}}
         if answers is not None:
-            return _run_in_terminal(command, answers, **options)
+            return run_in_terminal(command, answers, **options)
         return subprocess.run(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, timeout=120, **options,

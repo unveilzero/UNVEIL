@@ -11,7 +11,7 @@ This runs UNVEIL on a rented Linux server so it is always on and reachable from 
 
 ## Start it
 
-The short way, which asks for your domain and creates the password and audit key for you:
+The short way. It asks for your domain, creates the audit key, builds UNVEIL and then asks for the first admin password:
 
 ```bash
 git clone https://github.com/unveilzero/UNVEIL.git
@@ -19,20 +19,30 @@ cd UNVEIL
 bash deploy/cloud/setup.sh
 ```
 
-It prints the address, the first admin password and the audit key once. Write them down.
+You type the password twice and it is not shown. UNVEIL stores only a hash of
+it, so the password is not in `deploy/cloud/.env`. The script prints the audit
+key once. Write it down. The script ends with the address when the app answers.
+If the app does not answer, the script shows the end of its log and fails.
 
 Or by hand:
 
 ```bash
 cp deploy/cloud/.env.example deploy/cloud/.env
-# edit deploy/cloud/.env: domain, admin password, audit key
-docker compose --env-file deploy/cloud/.env \
-  -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml up -d --build
+# edit deploy/cloud/.env: domain, audit key
+. deploy/cloud/lib.sh
+compose build
+compose run --rm --no-deps odysseus true   # asks for the admin account
+compose up -d
 ```
 
-Open `https://your-domain`. Sign in as `admin`, then change the password.
+Open `https://your-domain` and sign in with that account.
 
-The start is refused if the domain, the admin password or the audit key is missing.
+The start is refused if the domain or the audit key is missing. Without an
+admin account the app stops at start and its log shows the reason.
+
+An older `deploy/cloud/.env` can still have a line that starts with
+`ODYSSEUS_ADMIN_PASSWORD=`. It is not used when an admin account exists.
+Delete the line. The next `update.sh` removes it from the container too.
 
 ## What this setup fixes in place
 
@@ -114,7 +124,7 @@ command runs in the room.
 
 The page in `site/` can be served from the same server. Point the website's
 DNS record at this server, add `UNVEIL_SITE_DOMAIN` to `deploy/cloud/.env`
-(see `.env.example`), and start again with the command above. Leave it unset
+(see `.env.example`), and run `bash update.sh`. Leave it unset
 and the website stays off the internet.
 
 ## Updating
@@ -123,16 +133,21 @@ and the website stays off the internet.
 bash update.sh
 ```
 
-This pulls the latest code and restarts the app, the same as running:
+This does these steps and stops at the first one that fails:
 
-```bash
-git pull
-docker compose --env-file deploy/cloud/.env \
-  -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml up -d --build
-```
+1. It pulls the latest code and builds it. The old version still runs.
+2. It copies the database to `backups/` and checks the copy.
+3. It starts the new version and waits until the app answers. If the app stops
+   or does not answer, the script shows the end of its log and fails.
+
+Each update adds one file to `backups/`. A copy holds the chats and settings
+of all accounts, so keep the folder private. The script deletes no copy:
+delete old ones yourself. To put a copy back, stop the app, replace
+`data/app.db` with the copy, give it the owner of the old file, and delete
+`data/app.db-wal` and `data/app.db-shm`.
 
 ## Keep in mind
 
-- Chats, files and the audit log live in `./data` on the server. Back it up.
+- Chats, files and the audit log live in `./data` on the server. Back it up. `backups/` holds copies of the database only.
 - Keep a copy of `UNVEIL_AUDIT_KEY` off the server. Without the original key the audit log cannot be verified.
 - Anyone on the internet can reach the login page. Use a long password and keep the server's system updates on.

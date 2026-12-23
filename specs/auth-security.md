@@ -69,6 +69,8 @@ This includes static files, `/api/health`, `/api/version`, and paths that do not
 
 No HTTP request creates an account without a login. `setup.py` creates the first admin account: it takes `ODYSSEUS_ADMIN_USER` (default `admin`) and `ODYSSEUS_ADMIN_PASSWORD`, or asks in the terminal. With neither it exits with code 1 and prints no password; a Docker container then stops before the app starts, with the reason in its log. The portable Windows build asks in a local window. An admin creates every later account through `POST /api/auth/users`.
 
+A login request has at most 4096 bytes (`LOGIN_MAX_BODY_BYTES`). A larger one gets `413` before the body is read into memory. A wrong user name and a wrong password give the same `401` answer after one bcrypt check. A password of more than 72 bytes never matches. `tests/test_login_request.py` covers these rules.
+
 Login issues an `HttpOnly`, `SameSite=Lax` cookie with a seven-day max age when "remember" is enabled. `_secure_cookie()` (`routes/auth_routes.py`) decides the `Secure` attribute: an explicit `SECURE_COOKIES` of `true` or `false` is authoritative, and any other value, including unset and the present-but-empty value docker-compose injects, derives it from the request, marking the cookie `Secure` when the connection scheme or the first `X-Forwarded-Proto` hop is https. TOTP is checked before session issuance. Logout, password changes, user deletion, rename flows, expired sessions, and deleted-user sessions must keep revocation/migration behavior intact.
 
 Deleting a user revokes that user's browser sessions.
