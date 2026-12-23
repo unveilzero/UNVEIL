@@ -27,12 +27,12 @@ with TestClient(app) as client:
         assert asset.status_code == 200, (output, asset.status_code)
         assert asset.content == Path('static', output).read_bytes(), output
         assert asset.headers['content-type'].startswith('text/javascript'), output
-        assert asset.headers['cache-control'] == 'no-cache', output
+        assert asset.headers['cache-control'] == 'private, no-cache', output
     response = client.get('/static/js/actionMenuOrder.js')
     assert response.status_code == 200, response.status_code
     assert response.content == Path('static/js/actionMenuOrder.js').read_bytes()
     assert response.headers['content-type'].startswith('text/javascript'), response.headers
-    assert response.headers['cache-control'] == 'no-cache', response.headers
+    assert response.headers['cache-control'] == 'private, no-cache', response.headers
     assert "script-src 'self' 'nonce-" in response.headers['content-security-policy'], response.headers
     assert client.get('/frontend/src/shared/actionMenuOrder.js').status_code == 404
     assert client.get('/static/%2e%2e/app.py').status_code == 404
@@ -49,7 +49,7 @@ def main() -> int:
         target = Path(directory)
         for name in ("app.py", "HARNESS_VERSION"):
             shutil.copy2(ROOT / name, target / name)
-        for name in ("core", "routes", "src", "services", "resources", "mcp_servers", "companion", "config", "static", "scripts"):
+        for name in ("core", "routes", "src", "services", "resources", "mcp_servers", "config", "static", "scripts"):
             shutil.copytree(ROOT / name, target / name, ignore=shutil.ignore_patterns("__pycache__", "node_modules", ".env", "secrets.env*", "*.db", "*.sqlite*"))
         # Reserve a non-listening port so initialization cannot reach a real store.
         chroma_guard.bind(("127.0.0.1", 0))

@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { defineConfig } = require('@playwright/test');
+const { credentials } = require('./setup.js');
 
 const port = Number(process.env.PHOTO_EDITOR_E2E_PORT || 7013);
 const baseURL = `http://127.0.0.1:${port}`;
@@ -18,6 +19,11 @@ const databasePath = process.env.PHOTO_EDITOR_E2E_DB_PATH
 const authenticated = process.env.PHOTO_EDITOR_E2E_AUTH !== '0';
 process.env.PHOTO_EDITOR_E2E_DB_PATH = databasePath;
 process.env.PHOTO_EDITOR_E2E_DATA_DIR = dataDirectory;
+
+const startServer = `${JSON.stringify(python)} -m uvicorn app:app --host 127.0.0.1 --port ${port}`;
+// The app reads the account file when it starts, so create the account first.
+const createAccount = `${JSON.stringify(python)} -c "from core.first_admin import create_first_admin; `
+  + `create_first_admin('${credentials.username}', '${credentials.password}')"`;
 
 const browserName = process.env.PHOTO_EDITOR_E2E_BROWSER || 'chromium';
 if (!['chromium', 'firefox', 'webkit'].includes(browserName)) {
@@ -54,7 +60,7 @@ module.exports = defineConfig({
     trace: traceOptIn ? 'retain-on-failure' : 'off',
   },
   webServer: {
-    command: `${JSON.stringify(python)} -m uvicorn app:app --host 127.0.0.1 --port ${port}`,
+    command: authenticated ? `${createAccount} && ${startServer}` : startServer,
     cwd: repositoryRoot,
     url: baseURL,
     timeout: 120_000,

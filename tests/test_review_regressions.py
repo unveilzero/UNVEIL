@@ -395,7 +395,7 @@ async def test_build_chat_context_incognito_disables_skills_and_does_not_duplica
     monkeypatch.setattr(chat_helpers, "extract_preset", fake_extract_preset)
     monkeypatch.setattr(chat_helpers, "add_user_message", fake_add_user_message)
     monkeypatch.setattr(chat_helpers, "load_prefs_for_user", lambda user: {})
-    monkeypatch.setattr(chat_helpers, "effective_user", lambda request: "tester")
+    monkeypatch.setattr(chat_helpers, "get_current_user", lambda request: "tester")
     monkeypatch.setattr(chat_helpers, "normalize_model_id", lambda endpoint_url, model, **kwargs: None)
     monkeypatch.setattr(chat_helpers, "maybe_compact", fake_maybe_compact)
     monkeypatch.setattr(chat_helpers, "trim_for_context", lambda messages, context_length: messages)
@@ -467,7 +467,7 @@ async def test_build_chat_context_incognito_ignores_saved_session_history(monkey
     monkeypatch.setattr(chat_helpers, "preprocess", fake_preprocess)
     monkeypatch.setattr(chat_helpers, "extract_preset", lambda *_args, **_kwargs: chat_helpers.PresetInfo(0.7, 1024, None, None))
     monkeypatch.setattr(chat_helpers, "load_prefs_for_user", lambda user: {})
-    monkeypatch.setattr(chat_helpers, "effective_user", lambda request: "tester")
+    monkeypatch.setattr(chat_helpers, "get_current_user", lambda request: "tester")
     monkeypatch.setattr(chat_helpers, "normalize_model_id", lambda endpoint_url, model, **kwargs: None)
     monkeypatch.setattr(chat_helpers, "maybe_compact", fake_maybe_compact)
     monkeypatch.setattr(chat_helpers, "trim_for_context", lambda messages, context_length: messages)
@@ -509,7 +509,7 @@ async def test_admin_agent_tools_require_admin(monkeypatch, tmp_path):
 
     monkeypatch.setattr(auth_mod, "AuthManager", lambda: FakeAuth())
 
-    for tool_name in ("manage_tokens", "app_api", "serve_preset"):
+    for tool_name in ("manage_webhooks", "app_api", "serve_preset"):
         desc, result = await _execute_without_run_context(
             execute_tool_block,
             SimpleNamespace(tool_type=tool_name, content='{"action":"create","name":"bad"}'),

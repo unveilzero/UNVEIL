@@ -1039,22 +1039,6 @@ def test_editor_agent_denies_image_generation_without_privilege(monkeypatch):
     assert response.status_code == 403
 
 
-def test_editor_owner_routes_reject_delegated_token():
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def identity(request, call_next):
-        request.state.current_user = "api"
-        request.state.api_token = True
-        request.state.api_token_owner = "alice"
-        return await call_next(request)
-
-    app.include_router(eaar.setup_editor_agent_routes())
-    with TestClient(app) as client:
-        for path in ("/api/editor/plan", "/api/editor/bridge/command", "/api/editor/agent"):
-            assert client.post(path, json={"prompt": "hello"}).status_code == 403
-
-
 def test_editor_tool_session_uses_bound_turn_not_model_arguments():
     from src.agent_tools.editor_tools import _session
     args = {"session": "other-editor", "editor_session": "also-other"}

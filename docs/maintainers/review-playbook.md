@@ -31,7 +31,7 @@ A green check on an old commit does not verify the revised branch.
 
 For the relevant change, ask what happens with malformed input, missing auth state, wrong owner, concurrent requests, stale caches, partial failure, retries, cancelled jobs, unavailable dependencies, and restart/recovery.
 
-Prioritize boundaries that can lose data or authority: identity, delegated API tokens, filesystem confinement, email deletion, persistence versioning, network/SSRF destinations, secrets, and agent tool execution.
+Prioritize boundaries that can lose data or authority: identity, filesystem confinement, email deletion, persistence versioning, network/SSRF destinations, secrets, and agent tool execution.
 
 For security claims, demonstrate the source-to-sink path and the *actual* guard. Tests must represent production middleware or transport where a unit mock could conceal a bypass.
 

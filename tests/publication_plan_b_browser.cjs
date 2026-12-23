@@ -57,15 +57,11 @@ const { extractThemeBootstrap } = require('./helpers/theme_bootstrap.cjs');
       assert.equal(iconRes.status(), 200, `Manifest icon ${icon.src} should return 200`);
     }
 
-    // Apple touch icon references in app HTML point to real files
-    for (const filename of ['index.html', 'login.html']) {
-      const html = await (await page.request.get(origin + '/static/' + filename)).text();
-      const match = html.match(/<link[^>]+rel=["']apple-touch-icon["'][^>]+href=["']([^"']+)["']/);
-      assert(match, `missing apple-touch-icon in ${filename}`);
-      const iconUrl = new URL(match[1], origin + '/').href;
-      const res = await page.request.get(iconUrl);
-      assert.equal(res.status(), 200, `Apple touch icon in ${filename} should return 200`);
-    }
+    // The login page links no file: its only link is the icon it carries in the page
+    const loginHtml = await (await page.request.get(origin + '/static/login.html')).text();
+    const loginLinks = [...loginHtml.matchAll(/<link\b[^>]*>/g)].map(match => match[0]);
+    assert.equal(loginLinks.length, 1);
+    assert.match(loginLinks[0], /href="data:image\/svg\+xml,/);
 
     // A small host DOM runs the actual export function and markdown renderer.
     await page.route('**/publication-harness', route => route.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><body><textarea id="doc-editor-textarea"></textarea><select id="doc-language-select"><option value="markdown">Markdown</option><option value="text">Text</option><option value="html">HTML</option></select><div id="theme-grid"></div><select id="theme-font-select"><option value="mono">Fira Code</option><option value="sans">Sans</option></select><select id="theme-density-select"><option value="comfortable">Comfortable</option></select></body>' }));

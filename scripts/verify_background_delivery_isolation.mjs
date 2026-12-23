@@ -1,9 +1,17 @@
 /** Real DOM/module behavior with only polling HTTP responses controlled. No jobs created. */
+import fs from 'node:fs';
 import { chromium } from 'playwright';
+const base = 'http://127.0.0.1:7011';
+const owner = process.env.OWNER;
+const auth = JSON.parse(fs.readFileSync(process.env.ODYSSEUS_AUTH_SESSION_FILE || (() => { throw new Error("ODYSSEUS_AUTH_SESSION_FILE is required"); })(), 'utf8'));
+const token = Object.entries(auth).find(([, value]) => value?.username === owner)?.[0];
+if (!token) throw Error('Set OWNER to an account that has a session in ODYSSEUS_AUTH_SESSION_FILE');
 const browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] });
 try {
-  const page = await browser.newPage();
-  await page.goto('http://127.0.0.1:7011/static/test-fixtures/browser-catalog.html');
+  const context = await browser.newContext();
+  await context.addCookies([{ name: 'odysseus_session', value: token, url: base }]);
+  const page = await context.newPage();
+  await page.goto(base + '/static/test-fixtures/browser-catalog.html');
   await page.setContent('<div id="chat-history"><div class="msg">Existing chat</div></div>');
   const result = await page.evaluate(async () => {
     const { startBackgroundToolJobs } = await import('/static/js/backgroundToolJobs.js');

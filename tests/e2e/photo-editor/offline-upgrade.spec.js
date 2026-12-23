@@ -18,7 +18,7 @@ test('static editor modules survive a cache upgrade and offline reopen', async (
       const previous = await caches.open('odysseus-v1113-pr40-editor-precache');
       await previous.put(pickerUrl, new Response('stale picker'));
       await previous.put(cssUrl, new Response('stale css'));
-      const registration = await navigator.serviceWorker.register('/static/sw.js?v=20260916autoscroll1');
+      const registration = await navigator.serviceWorker.register('/static/sw.js?v=20261222authgate1');
       await navigator.serviceWorker.ready;
       if (!navigator.serviceWorker.controller) {
         await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));

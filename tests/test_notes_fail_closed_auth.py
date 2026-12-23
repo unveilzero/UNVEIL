@@ -24,7 +24,6 @@ loop — no portal thread, no BaseHTTPMiddleware — so the suite is portable.
 Identity is injected by a pure-ASGI shim that writes the same
 ``request.state`` fields the real auth middleware sets.
 """
-import uuid
 from types import SimpleNamespace
 
 import httpx
@@ -64,9 +63,6 @@ class _Identity:
             user = headers.get(b"x-test-user")
             if user:
                 state["current_user"] = user.decode()
-            if headers.get(b"x-test-api-token"):
-                state["current_user"] = "api"
-                state["api_token"] = True
         await self.app(scope, receive, send)
 
 
@@ -156,15 +152,6 @@ async def test_authenticated_user_still_scoped_to_own_notes(env):
         # Someone else's note stays a 404 (don't reveal it exists).
         assert (await c.get("/api/notes/note-bob", headers=alice)).status_code == 404
         assert (await c.put("/api/notes/note-alice", json={"title": "mine"}, headers=alice)).status_code == 200
-
-
-async def test_api_token_pseudo_user_is_rejected(env):
-    """Bearer tokens must use the scope-aware API routes (require_user's
-    existing contract), not slip into cookie-session routes as user 'api'."""
-    app, _ = env
-    async with _client(app) as c:
-        r = await c.get("/api/notes", headers={"x-test-api-token": "1"})
-    assert r.status_code == 403
 
 
 async def test_auth_disabled_keeps_single_user_mode_working(monkeypatch, tmp_path):

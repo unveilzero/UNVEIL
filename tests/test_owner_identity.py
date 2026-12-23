@@ -22,33 +22,12 @@ def test_effective_storage_owner_matrix(monkeypatch):
         assert effective_storage_owner(sentinel) is None
 
 
-def test_storage_owner_for_request_uses_api_token_owner(monkeypatch):
-    from src.auth_helpers import storage_owner_for_request
-
-    monkeypatch.delenv("AUTH_ENABLED", raising=False)
-    request = SimpleNamespace(
-        state=SimpleNamespace(
-            current_user="api",
-            api_token=True,
-            api_token_owner="alice",
-        )
-    )
-
-    assert storage_owner_for_request(request) == "alice"
-
-
 @pytest.mark.parametrize("sentinel", ["api", "demo", "system", "internal-tool"])
 def test_storage_owner_for_request_rejects_request_sentinel(monkeypatch, sentinel):
     from src.auth_helpers import storage_owner_for_request
 
     monkeypatch.delenv("AUTH_ENABLED", raising=False)
-    request = SimpleNamespace(
-        state=SimpleNamespace(
-            current_user=sentinel,
-            api_token=sentinel == "api",
-            api_token_owner=None,
-        )
-    )
+    request = SimpleNamespace(state=SimpleNamespace(current_user=sentinel))
 
     assert storage_owner_for_request(request) is None
 

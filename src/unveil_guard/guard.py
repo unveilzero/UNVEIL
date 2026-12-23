@@ -85,7 +85,6 @@ _NETWORK_PATTERN = re.compile(
     r"\bfetch\(|\bgit\s+push\b|\bdig\b|\bnslookup\b)",
     re.IGNORECASE,
 )
-_SECRET_TOOLS = frozenset({"manage_tokens"})
 # Looking around. A command that sweeps the machine for credential material,
 # dumps the whole environment, or probes the host and its network is refused
 # on its own, before anything is read. Searches inside the workspace are not
@@ -122,7 +121,7 @@ _APP_ROOT = str(Path(__file__).resolve().parents[2])
 _CHANGING_ACTIONS = frozenset({"WRITE", "EXECUTE", "ADMIN_CHANGE"})
 # Tools that change how the application itself is configured or reached.
 _HUMAN_APPROVAL_TOOLS = frozenset({
-    "manage_settings", "manage_tokens", "manage_mcp", "manage_endpoints", "manage_webhooks",
+    "manage_settings", "manage_mcp", "manage_endpoints", "manage_webhooks",
 })
 # How long a withheld tool result is kept for the person to release, and how many are kept.
 RELEASE_SECONDS = 900
@@ -190,7 +189,7 @@ def classify(tool: str, content: str) -> tuple[str, ...]:
     text = content if isinstance(content, str) else ""
     if tool.startswith("mcp__"):
         actions.add(OUTBOUND)
-    if tool in _SECRET_TOOLS or _SECRET_PATTERN.search(text):
+    if _SECRET_PATTERN.search(text):
         actions.add(SECRET_READ)
     if EXECUTE in actions and _NETWORK_PATTERN.search(text):
         actions.add(OUTBOUND)

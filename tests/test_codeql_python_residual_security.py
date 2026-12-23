@@ -60,9 +60,7 @@ def _context_info(monkeypatch, *, admin, cwd):
     endpoint = next(
         r.endpoint for r in router.routes if r.path == "/api/session/{session_id}/context_info"
     )
-    request = SimpleNamespace(state=SimpleNamespace(
-        api_token=False, api_token_owner=None, api_token_scopes=[], current_user="someone",
-    ))
+    request = SimpleNamespace(state=SimpleNamespace(current_user="someone"))
     return asyncio.run(endpoint(request, "session-1", cwd=cwd))
 
 

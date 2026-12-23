@@ -1263,18 +1263,8 @@ def _bridge_timeout(value: Any) -> float:
 
 
 def _is_admin(request: Request) -> bool:
-    """Return True only for authorized administrator browser sessions or auth-disabled single-user mode.
-
-    Delegated credentials (bearer API tokens) are explicitly rejected:
-    per src/tool_security.py, bearer tokens are long-lived credentials handed to
-    third parties/scripts and must remain capped at non-admin policies even
-    when minted by an administrator.
-    """
-    # 1. Delegated credentials (bearer API tokens) must NEVER receive admin metadata privileges
-    if getattr(request.state, "api_token", False):
-        return False
-
-    # 2. In-process internal tool bypass (loopback agent tools)
+    """Return True for an administrator session or auth-disabled single-user mode."""
+    # 1. In-process internal tool bypass (loopback agent tools)
     try:
         from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN, INTERNAL_TOOL_USER
         import secrets
@@ -1286,7 +1276,7 @@ def _is_admin(request: Request) -> bool:
     except Exception:
         pass
 
-    # 3. Explicitly auth-disabled single-user operation (AUTH_ENABLED=false)
+    # 2. Explicitly auth-disabled single-user operation (AUTH_ENABLED=false)
     try:
         from src.auth_helpers import _auth_disabled
         if _auth_disabled():
@@ -1294,7 +1284,7 @@ def _is_admin(request: Request) -> bool:
     except Exception:
         pass
 
-    # 4. Middleware require_admin
+    # 3. Middleware require_admin
     try:
         from core.middleware import require_admin
         require_admin(request)
@@ -1302,7 +1292,7 @@ def _is_admin(request: Request) -> bool:
     except Exception:
         pass
 
-    # 5. Direct session/user check when request.state.current_user is set
+    # 4. Direct session/user check when request.state.current_user is set
     try:
         auth_mgr = getattr(request.app.state, "auth_manager", None)
         if auth_mgr and getattr(auth_mgr, "is_configured", False):
@@ -1317,10 +1307,6 @@ def _is_admin(request: Request) -> bool:
 
 
 def _user(request: Request) -> Optional[str]:
-    # Handle API bearer tokens explicitly: require 'chat' scope and attribute to real owner
-    if getattr(request.state, "api_token", False):
-        from src.auth_helpers import require_api_token_scope
-        return require_api_token_scope(request, "chat")
     from src.auth_helpers import get_current_user, _auth_disabled
     u = get_current_user(request)
     if u:

@@ -330,7 +330,7 @@ def test_owned_snapshot_roundtrip_and_malformed_scopes_fail_closed(records):
 def test_vault_config_owner_is_produced_by_authenticated_request_and_drops_legacy_session():
     from routes.vault.vault_routes import _bind_config_owner
     from fastapi import HTTPException
-    request = SimpleNamespace(state=SimpleNamespace(current_user="alice", api_token=False))
+    request = SimpleNamespace(state=SimpleNamespace(current_user="alice"))
     cfg = {"session": "legacy-secret", "unlocked_at": "legacy"}
     _bind_config_owner(cfg, request)
     assert cfg == {"owner": "alice"}

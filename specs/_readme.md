@@ -21,7 +21,7 @@ Each subsystem spec should stay compact and useful under context pressure:
 - Include "Current call sites include" when behavior is spread across many files.
 - Record transitional compatibility notes, especially `src/` versus `services/` duplication.
 - Record degraded, optional, or platform behavior where it changes runtime expectations.
-- Record policy/provenance where relevant: untrusted context, encrypted secrets, API token scopes, optional dependency/license implications, generated media, or user data.
+- Record policy/provenance where relevant: untrusted context, encrypted secrets, optional dependency/license implications, generated media, or user data.
 - End with `Current Gaps` only when there is a real known gap, not as filler.
 
 If code and specs disagree, treat code as ground truth. Update specs only when
@@ -44,7 +44,7 @@ project documentation.
 ## Subsystem Map
 
 - [runtime.md](runtime.md): FastAPI startup, router registration, static serving, lifespan, app-wide middleware.
-- [auth-security.md](auth-security.md): auth, privileges, API tokens, security headers, untrusted data, SSRF and admin boundaries.
+- [auth-security.md](auth-security.md): auth, the login rule, privileges, security headers, untrusted data, SSRF and admin boundaries.
 - [persistence.md](persistence.md): SQLite models, startup migrations, encrypted columns, ownership columns, data directory rules.
 - [chat.md](chat.md): chat routes, sessions, streaming, uploads-in-chat, compare handoff, research/chat mode dispatch.
 - [compare.md](compare.md): model A/B comparison runs, voting/history, compare frontend panes, compare ownership.
@@ -64,7 +64,7 @@ project documentation.
 - [cookbook-hwfit.md](cookbook-hwfit.md): model downloads, local/remote model serving, hardware detection, fit ranking.
 - [speech.md](speech.md): STT and TTS services, routes, settings, optional dependencies.
 - [frontend.md](frontend.md): static native-ESM SPA, maintained Notes source/deployment graph, module loading, UI conventions and shared ownership.
-- [integrations.md](integrations.md): Codex/Claude scoped APIs, companion pairing, webhooks, external agent access.
+- [integrations.md](integrations.md): generic API integrations, outgoing webhooks, provider sign-in links.
 - [shell-mcp.md](shell-mcp.md): shell execution, background jobs, MCP manager, built-in MCP servers.
 - [settings-admin.md](settings-admin.md): settings, preferences, presets, backup/import/export, diagnostics, admin wipe.
 - [testing-devops.md](testing-devops.md): pytest, JS tests, Docker, scripts, requirements, local dev expectations.
@@ -80,7 +80,7 @@ list to choose which specs to read and where to report drift.
 - New tool, tool schema, agent prompt rule, or tool security behavior: update [agent-tools.md](agent-tools.md) and [context-building.md](context-building.md) if it adds model context.
 - New MCP runtime/config/built-in behavior: update [shell-mcp.md](shell-mcp.md), [agent-tools.md](agent-tools.md), and [context-building.md](context-building.md) when MCP tool results enter model context.
 - New external content source, tool result, MCP/app API result, or integration result shown to an LLM: update [context-building.md](context-building.md) and [auth-security.md](auth-security.md).
-- New API-token scope, scoped external API, webhook, companion/pairing route, generic integration provider, or external-agent helper bundle: update [integrations.md](integrations.md), [auth-security.md](auth-security.md), and the owning subsystem spec.
+- New request that is answered without a login, outgoing webhook event, or generic integration provider: update [integrations.md](integrations.md), [auth-security.md](auth-security.md), and the owning subsystem spec.
 - New secret store, decrypted-secret return path, settings backup/import/export behavior, diagnostics/log output, vault/tool secret flow, `.env*` policy change, or credential-bearing CLI output: update [auth-security.md](auth-security.md), [settings-admin.md](settings-admin.md), [testing-devops.md](testing-devops.md), and the owning subsystem spec.
 - New optional dependency, degraded fallback, platform/Docker/native/launcher difference, GPU overlay behavior, or retired compatibility shim: update [testing-devops.md](testing-devops.md) and the owning subsystem spec; also update [runtime.md](runtime.md), [llm-models.md](llm-models.md), [shell-mcp.md](shell-mcp.md), [cookbook-hwfit.md](cookbook-hwfit.md), or [persistence.md](persistence.md) when that layer owns the behavior.
 - New frontend module or modal/tool surface: update [frontend.md](frontend.md) and the owning subsystem spec.

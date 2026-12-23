@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from datetime import datetime
 from typing import Dict, Any, AsyncGenerator, List, Optional
 
-from fastapi import APIRouter, Request, HTTPException, Form, Query, Depends
+from fastapi import APIRouter, Request, HTTPException, Form, Query
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
@@ -51,13 +51,7 @@ from src.session_search import search_session_messages
 from src.prompt_security import untrusted_context_message
 from src.unveil_guard import guard_outside_text, withheld_notice
 from core.exceptions import SessionNotFoundError
-from src.auth_helpers import (
-    effective_user,
-    get_current_user,
-    is_delegated_credential,
-    require_api_token_scope,
-    require_chat_api_token_scope,
-)
+from src.auth_helpers import get_current_user
 from routes.session_routes import _verify_session_owner
 from routes.document_helpers import _owner_session_filter
 from core.database import SessionLocal, get_session_mode, set_session_mode
@@ -91,7 +85,6 @@ from src.tool_policy import (
 )
 from src.tool_approvals import tool_approval_store
 from src.tool_approval_scopes import stamp_chat_session_grant
-from src.tool_security import delegated_credential_blocked_tools
 from src.workspace_paths import backend_workspace_path
 from src.client_tool_contract import TUI_CLIENT_TOOL_NAMES
 from src.model_profiles import (
@@ -1314,23 +1307,6 @@ def _stream_failure_status(chunk: str) -> Optional[int]:
     return None
 
 
-def _reject_delegated_tool_approval(request: Request) -> None:
-    """Refuse an approval answered by a bearer API token.
-
-    A tool approval records that a HUMAN authorized one dangerous action. A
-    token is a delegated credential handed to an integration, so when it
-    answers the prompt it triggered, nobody is asked and the gate collapses
-    into an extra round trip. Owner and session already match here: the token
-    is answering on behalf of the account that minted it.
-    """
-    if is_delegated_credential(request):
-        raise HTTPException(
-            403,
-            "Tool approvals require an interactive session. "
-            "API tokens cannot authorize a gated action.",
-        )
-
-
 def _mark_tool_approval_resolved(sess, approval_id: Any, decision: Any) -> bool:
     """Persist a consumed approval decision on its existing tool event."""
 
@@ -1706,17 +1682,7 @@ def _resolve_request_workspace(request, raw_value) -> tuple:
     if not requested:
         return "", ""
     from src.tool_security import owner_is_admin_or_single_user
-    # Bearer clients are stamped as the sandboxed ``api`` pseudo-user by
-    # middleware. Use the token's effective owner for the privilege check so
-    # an owner's WebUI/API coding session can bind its workspace just like a
-    # cookie-authenticated browser session.
-    # A few internal callers/tests pass a minimal request object without the
-    # Starlette ``state`` namespace. Real HTTP requests always have it, but
-    # retaining the fallback keeps those callers on the cookie-user path.
-    try:
-        request_owner = effective_user(request)
-    except AttributeError:
-        request_owner = get_current_user(request)
+    request_owner = get_current_user(request)
     if not owner_is_admin_or_single_user(request_owner):
         return "", ""
     from src.workspace_paths import backend_workspace_path
@@ -2170,7 +2136,7 @@ def _set_user_time_from_request(request: Request) -> None:
         # batch generation, but interactive SFT accounts should still use the
         # browser timezone so "4pm" lands at 4pm in the calendar UI.
         force_sft_utc = os.getenv("ODYSSEUS_SFT_FORCE_UTC_TIMEZONE", "0").strip().lower() in {"1", "true", "yes", "on"}
-        if force_sft_utc and str(effective_user(request) or "").startswith("sft_"):
+        if force_sft_utc and str(get_current_user(request) or "").startswith("sft_"):
             set_user_timezone("UTC", 0)
             return
         if tz_offset is not None:
@@ -2267,17 +2233,13 @@ def setup_chat_routes(
     webhook_manager=None,
     skills_manager=None,
 ) -> APIRouter:
-    router = APIRouter(
-        tags=["chat"],
-        dependencies=[Depends(require_chat_api_token_scope)],
-    )
+    router = APIRouter(tags=["chat"])
 
     # ------------------------------------------------------------------ #
     # POST /api/chat (non-streaming)
     # ------------------------------------------------------------------ #
     @router.post("/api/chat", response_model=Dict[str, Any])
     async def chat_endpoint(request: Request, chat_request: ChatRequest) -> Dict[str, Any]:
-        require_api_token_scope(request, "chat")
         _set_user_time_from_request(request)
 
         message = chat_request.message
@@ -2311,7 +2273,7 @@ def setup_chat_routes(
             reasoning_effort = session_mode[7:].strip()
         from src.reasoning_levels import validate_reasoning_effort
         reasoning_effort = validate_reasoning_effort(sess.model, reasoning_effort)
-        owner = effective_user(request)
+        owner = get_current_user(request)
         _reconcile_selected_route_from_request(request, sess, session, {
             "selected_model": sess.model,
             "selected_endpoint_id": chat_request.selected_endpoint_id,
@@ -2495,7 +2457,6 @@ def setup_chat_routes(
     # ------------------------------------------------------------------ #
     @router.post("/api/chat_stream")
     async def chat_stream(request: Request) -> StreamingResponse:
-        require_api_token_scope(request, "chat")
         body = None
         try:
             if request.headers.get("content-type", "").startswith("application/json"):
@@ -2838,7 +2799,7 @@ def setup_chat_routes(
                 current_workspace=workspace,
                 current_rejected=workspace_rejected,
             )
-            owner = effective_user(request)
+            owner = get_current_user(request)
             selected_notes = []
             if selected_note_ids:
                 notes_db = SessionLocal()
@@ -2856,7 +2817,6 @@ def setup_chat_routes(
             selected_notes_context = _format_selected_notes_context(selected_notes)
 
             if tool_approval_id:
-                _reject_delegated_tool_approval(request)
                 from src.agent_runtime.authority import require_user_approval_request
                 require_user_approval_request(request)
                 pending_tool_approval = tool_approval_store.peek(tool_approval_id)
@@ -3044,10 +3004,10 @@ def setup_chat_routes(
         # Admins always have full privileges via get_privileges (returns
         # ADMIN_PRIVILEGES wholesale) so this is a no-op for them.
         _enforce_chat_privileges(request, sess)
-        await _enforce_message_guard(message, owner=effective_user(request), session_id=session)
+        await _enforce_message_guard(message, owner=get_current_user(request), session_id=session)
 
         # Ensure session has auth headers
-        resolve_session_auth(sess, session, owner=effective_user(request))
+        resolve_session_auth(sess, session, owner=get_current_user(request))
 
         # Check for research_pending BEFORE mode persist overwrites it
         # An approval response resumes the sealed agent action.  Do not let
@@ -3075,7 +3035,7 @@ def setup_chat_routes(
             except Exception as e:
                 logger.warning("Failed to parse attachments JSON, ignoring attachments", exc_info=e)
 
-        image_generation_session = _is_image_generation_session(sess, owner=effective_user(request))
+        image_generation_session = _is_image_generation_session(sess, owner=get_current_user(request))
         no_memory = str(form_data.get("no_memory", "")).lower() == "true"
         if image_generation_session:
             no_memory = True
@@ -3106,7 +3066,7 @@ def setup_chat_routes(
             ),
             agent_mode=(chat_mode == "agent"),
             agent_permitted=_request_privileges(
-                request, effective_user(request),
+                request, get_current_user(request),
             ).get("can_use_agent", True),
             image_generation=image_generation_session,
         )
@@ -3406,12 +3366,6 @@ def setup_chat_routes(
         if _use_turn_contract and _turn_capabilities and "search_browser" not in _turn_capabilities:
             _explicit_web_intent = False
         disabled_tools = set()
-        # Minting is admin-only, so every owner-keyed check below answers
-        # "admin" for a token. Cap it at the non-admin policy instead.
-        # stream_agent_loop repeats this from delegated_credential.
-        _delegated_credential = is_delegated_credential(request)
-        if _delegated_credential:
-            disabled_tools.update(delegated_credential_blocked_tools())
         # Only disable bash when the caller *explicitly* set it to a falsy
         # value. When unset (None), defer to per-user privilege checks below.
         # Web search is per-turn opt-in: either the chat pre-search setting
@@ -3547,10 +3501,7 @@ def setup_chat_routes(
             })
 
         # Enforce per-user privileges
-        # Bearer clients enter the agent loop as the sandboxed ``api`` user,
-        # but their token is owned by the real account. Use that owner here so
-        # a permitted TUI/WebUI client does not inherit api's default denial.
-        _user = effective_user(request)
+        _user = get_current_user(request)
         _privs = _request_privileges(request, _user)
         if _privs:
             if not _privs.get("can_use_bash", True):
@@ -3694,8 +3645,6 @@ def setup_chat_routes(
                                  if s["function"]["name"] != "host_shell"]
             _contract_mgr = get_mcp_manager()
             _owner_blocked = blocked_tools_for_owner(_user)
-            if _delegated_credential:
-                _owner_blocked.update(delegated_credential_blocked_tools())
             if (
                 _workspace_tools_disabled_for_owner(_user)
                 and not _native_workspace_contract
@@ -4764,7 +4713,6 @@ def setup_chat_routes(
                         uploaded_files=ctx.uploaded_files,
                         defer_context_shaping=_foreground_policy.enabled,
                         external_untrusted_context_seen=external_untrusted_context_seen,
-                        delegated_credential=_delegated_credential,
                         exact_approval=exact_tool_approval,
                         client_runtime_context=client_runtime_context,
                         thinking_mode=thinking_mode,
@@ -5207,7 +5155,7 @@ def setup_chat_routes(
         # UNVEIL security layer: the context is read as outside content before it is kept.
         _require_checkable_size(context)
         withheld = await asyncio.to_thread(
-            guard_outside_text, "injected_context", context, owner=effective_user(request), session_id=session_id)
+            guard_outside_text, "injected_context", context, owner=get_current_user(request), session_id=session_id)
         if withheld:
             raise HTTPException(403, {"error": "UNVEIL_GUARD_BLOCKED", "message": withheld_notice("Context", withheld)})
         try:
@@ -5231,7 +5179,7 @@ def setup_chat_routes(
         if not q or not q.strip():
             return []
 
-        _user = effective_user(request)
+        _user = get_current_user(request)
         return [
             result.to_dict()
             for result in search_session_messages(

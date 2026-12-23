@@ -26,7 +26,7 @@ def tidy_api(tmp_path, monkeypatch):
     monkeypatch.setattr(manager_module, "SessionLocal", factory)
     monkeypatch.setattr(routes, "SessionLocal", factory)
     monkeypatch.setattr(routes, "router", APIRouter(prefix="/api"))
-    monkeypatch.setattr(routes, "effective_user", lambda request: "alice")
+    monkeypatch.setattr(routes, "get_current_user", lambda request: "alice")
     manager = manager_module.SessionManager.__new__(manager_module.SessionManager)
     manager.sessions = {}
     manager.upload_handler = None

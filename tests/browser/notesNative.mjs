@@ -2,22 +2,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
-import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 const origin = process.env.ODYSSEUS_NOTES_RUNTIME_ORIGIN;
 const evidence = process.env.NOTES_NATIVE_EVIDENCE_DIR;
 if (evidence) fs.mkdirSync(evidence, { recursive: true });
 const browser = await chromium.launch({ headless: true });
-const credentials = { username: 'notes-reference', password: randomUUID() + 'Aa1!' };
+const credentials = { username: process.env.ODYSSEUS_ADMIN_USER, password: process.env.ODYSSEUS_ADMIN_PASSWORD };
 try {
   for (const mobile of [false, true]) {
     const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, hasTouch: mobile, isMobile: mobile });
     const page = await context.newPage();
-    if (!mobile) {
-      const setup = await context.request.post(`${origin}/api/auth/setup`, { data: credentials });
-      assert.equal(setup.ok(), true, await setup.text());
-    }
     const login = await context.request.post(`${origin}/api/auth/login`, { data: credentials });
     assert.equal(login.ok(), true, await login.text());
     const response = await context.request.post(`${origin}/api/notes`, { data: { title: mobile ? 'Mobile reference' : 'Desktop reference', content: 'Native API draft', note_type: 'note', label: 'reference' } });
@@ -58,7 +53,7 @@ try {
     console.log(JSON.stringify({ native: true, mobile, noteId: created.id, crud: true, selectedContext: true }));
   }
   const smoke = spawnSync(process.env.NOTES_TEST_PYTHON, ['-m', 'pytest', '-q', 'tests/smoke/test_notes_smoke.py'], {
-    env: { ...process.env, APP_PORT: new URL(origin).port, ODYSSEUS_ADMIN_USER: credentials.username, ODYSSEUS_ADMIN_PASSWORD: credentials.password },
+    env: { ...process.env, APP_PORT: new URL(origin).port },
     encoding: 'utf8', timeout: 90000,
   });
   assert.equal(smoke.status, 0, smoke.stdout + smoke.stderr);

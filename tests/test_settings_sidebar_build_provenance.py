@@ -215,17 +215,27 @@ def test_both_narrow_tab_rail_layouts_hide_the_footer():
 # ---------------------------------------------------------------------------
 
 
-def test_api_version_reports_version_build_and_commit():
-    """The footer renders these three keys. `/api/version` is auth-exempt, so
-    it answers without a session — the same way the login page already reads
-    it."""
+def test_api_version_reports_version_build_and_commit(tmp_path, monkeypatch):
+    """The footer renders these three keys. It is part of the app, so
+    `/api/version` answers it with a session and is empty without one."""
     from fastapi.testclient import TestClient
 
-    from app import app
+    import app as app_module
+    from core.auth import AuthManager
+    from routes.auth_routes import SESSION_COOKIE
 
-    with TestClient(app) as client:
-        payload = client.get("/api/version").json()
+    accounts = AuthManager(str(tmp_path / "auth.json"))
+    assert accounts.create_user("alice", "alice-password")
+    monkeypatch.setattr(app_module, "auth_manager", accounts)
 
+    client = TestClient(app_module.app)
+    without_session = client.get("/api/version")
+    client.cookies.set(SESSION_COOKIE, accounts.create_session("alice", "alice-password"))
+    with_session = client.get("/api/version")
+
+    assert (without_session.status_code, without_session.content) == (401, b"")
+    assert with_session.status_code == 200
+    payload = with_session.json()
     assert set(payload) >= {"version", "build", "source_commit"}
     # Absent values are reported as "unknown", never omitted or null, which is
     # the case formatSettingsBuildInfo() filters on.

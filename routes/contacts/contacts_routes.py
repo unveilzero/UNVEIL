@@ -25,7 +25,7 @@ from fastapi import APIRouter, Query, Depends, Request, Response, HTTPException
 from typing import List, Dict, Optional
 
 from core.middleware import require_admin
-from src.auth_helpers import effective_user
+from src.auth_helpers import get_current_user
 from src.url_safety import check_outbound_url
 
 logger = logging.getLogger(__name__)
@@ -869,13 +869,13 @@ def setup_contacts_routes():
     @router.get("/list")
     async def list_contacts(request: Request, _admin: str = Depends(require_admin)):
         """List all contacts."""
-        contacts = await asyncio.to_thread(_fetch_contacts, owner=effective_user(request))
+        contacts = await asyncio.to_thread(_fetch_contacts, owner=get_current_user(request))
         return {"contacts": contacts, "count": len(contacts), "sync": _contact_sync_status()}
 
     @router.get("/search")
     async def search_contacts(request: Request, q: str = Query(""), _admin: str = Depends(require_admin)):
         """Search contacts by name or email. Returns up to 10 matches."""
-        contacts = await asyncio.to_thread(_fetch_contacts, owner=effective_user(request))
+        contacts = await asyncio.to_thread(_fetch_contacts, owner=get_current_user(request))
         if not q:
             return {"results": [], "sync": _contact_sync_status()}
         q_lower = q.lower()
@@ -893,7 +893,7 @@ def setup_contacts_routes():
     @router.post("/add")
     async def add_contact(data: dict, request: Request, _admin: str = Depends(require_admin)):
         """Add a new contact."""
-        owner = effective_user(request)
+        owner = get_current_user(request)
         name = (data.get("name") or "").strip()
         email = (data.get("email") or "").strip()
         phone = (data.get("phone") or "").strip()
@@ -971,7 +971,7 @@ def setup_contacts_routes():
         contacts = await asyncio.to_thread(
             _fetch_contacts,
             force=True,
-            owner=effective_user(request),
+            owner=get_current_user(request),
         )
         if format == "csv":
             content = _contacts_to_csv(contacts)
@@ -1020,7 +1020,7 @@ def setup_contacts_routes():
     @router.delete("/clear")
     async def clear_contacts(request: Request, _admin: str = Depends(require_admin)):
         """Clear all local contacts. If CardDAV is configured, only clears the local fallback cache."""
-        owner = effective_user(request)
+        owner = get_current_user(request)
         if owner:
             remaining = [
                 c for c in _load_local_contacts()
@@ -1049,7 +1049,7 @@ def setup_contacts_routes():
             return {"success": False, "error": "Name, email, or address required"}
         if not name and emails:
             name = emails[0].split("@")[0]
-        ok = _update_contact(uid, name, emails, phones, address, owner=effective_user(request))
+        ok = _update_contact(uid, name, emails, phones, address, owner=get_current_user(request))
         return {"success": ok}
 
     @router.delete("/{uid}")
@@ -1057,7 +1057,7 @@ def setup_contacts_routes():
         """Delete a contact by UID."""
         if not uid:
             return {"success": False, "error": "UID required"}
-        ok = _delete_contact(uid, owner=effective_user(request))
+        ok = _delete_contact(uid, owner=get_current_user(request))
         return {"success": ok}
 
     return router

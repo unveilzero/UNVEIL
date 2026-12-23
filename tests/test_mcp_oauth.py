@@ -248,8 +248,7 @@ def test_redirect_base_override_is_documented():
 # port to uvicorn as a command-line flag, which the app cannot read back. Each
 # one has to put the same value in the environment or the callback falls back to
 # 7000 — which is the macOS-launcher-on-7860 case this whole change is about.
-# internal_api_base() and companion pairing read APP_PORT too, so they go wrong
-# in the same way.
+# internal_api_base() reads APP_PORT too, so it goes wrong in the same way.
 
 _LAUNCHERS = (
     # file, the export, the uvicorn flag it has to agree with

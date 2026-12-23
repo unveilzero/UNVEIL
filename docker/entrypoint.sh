@@ -145,9 +145,10 @@ export VLLM_USE_FLASHINFER_SAMPLER="${VLLM_USE_FLASHINFER_SAMPLER:-0}"
 export PATH="/app/.local/bin:$PATH"
 
 # Run first-time setup as the app user so data/ files get the right ownership.
-# setup.py is idempotent — skips auth.json / .env if they already exist.
-# || true so a setup failure never prevents the container from starting.
-"$GOSU_BIN" "$ODY_USER" "$PYTHON_BIN" /app/setup.py || true
+# setup.py is idempotent: it keeps an existing account file and .env.
+# It exits 1 when there is no usable admin account. `set -e` then stops the
+# container, and the reason is in the container log.
+"$GOSU_BIN" "$ODY_USER" "$PYTHON_BIN" /app/setup.py
 
 # Drop root and run the actual app. `gosu` is preferred over `su` /
 # `sudo` because it cleans up the process tree (no extra shell layer)

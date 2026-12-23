@@ -1,10 +1,9 @@
 """Security tests for the /api/auth/settings secret scrubbing.
 
-The /settings endpoint is auth-exempt (the frontend + the pre-login page read it
-for keybinds / TTS prefs), so non-admin and unauthenticated callers receive a
-*scrubbed* copy. Secrets must never leak to them — load-bearing when the app is
-reachable over a Cloudflare tunnel / reverse proxy. These pin the scrub: deep
-(nested), broad secret-key coverage, and no collateral damage to real prefs.
+The /settings endpoint needs a login. The frontend reads it for keybinds / TTS
+prefs, so a caller who is not an admin receives a *scrubbed* copy. These pin the
+scrub: deep (nested), broad secret-key coverage, and no collateral damage to
+real prefs.
 
 Imports the stdlib-only `src.settings_scrub` directly, so the test does not pull
 in the FastAPI / auth / database import chain.

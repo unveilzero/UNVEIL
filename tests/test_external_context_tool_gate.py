@@ -342,7 +342,6 @@ def test_producer_marked_untrusted_result_overrides_system_default():
         "manage_endpoints",
         "manage_mcp",
         "manage_settings",
-        "manage_tokens",
         "manage_webhooks",
         "adopt_served_model",
         "cancel_download",
@@ -689,7 +688,6 @@ def test_private_manager_write_aliases_keep_write_effect(tool_name, content):
         ("manage_settings", '{"action":"reset","key":"theme"}'),
         ("manage_skills", '{"action":"delete"}'),
         ("manage_tasks", '{"action":"delete"}'),
-        ("manage_tokens", '{"action":"delete"}'),
         ("manage_webhooks", '{"action":"delete"}'),
     ],
 )
@@ -717,7 +715,6 @@ def test_multiplexed_destructive_actions_disclose_destructive_effect(
         ("manage_endpoints", '{"action":"list"}'),
         ("manage_mcp", '{"action":"reconnect"}'),
         ("manage_settings", '{"action":"set","key":"theme","value":"dark"}'),
-        ("manage_tokens", '{"action":"create","name":"automation"}'),
         ("manage_webhooks", '{"action":"disable"}'),
     ],
 )
@@ -734,7 +731,6 @@ def test_multiplexed_non_destructive_actions_do_not_claim_destructive_effect(
     ("manage_endpoints", "list"),
     ("manage_mcp", "list"),
     ("manage_mcp", "list_tools"),
-    ("manage_tokens", "list"),
     ("manage_webhooks", "list"),
 ])
 def test_admin_inventory_reads_are_classified_as_private_reads(tool_name, action):
@@ -1392,7 +1388,7 @@ def test_approval_pause_does_not_trigger_teacher_takeover(monkeypatch):
     )
 
 
-def test_teacher_takeover_inherits_delegated_and_tainted_run_authority(monkeypatch):
+def test_teacher_takeover_inherits_the_taint_of_the_run(monkeypatch):
     from src.prompt_security import untrusted_context_message
 
     import src.agent_loop as agent_loop
@@ -1436,11 +1432,9 @@ def test_teacher_takeover_inherits_delegated_and_tainted_run_authority(monkeypat
             ],
             session_id="session-1",
             max_rounds=1,
-            delegated_credential=True,
         )
     )
 
-    assert captured["delegated_credential"] is True
     assert captured["external_untrusted_context_seen"] is True
 
 

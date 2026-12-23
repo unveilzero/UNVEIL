@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run real Notes UI and API against a disposable native distribution and database."""
 import os
+import secrets
 from pathlib import Path
 import shutil
 import socket
@@ -48,9 +49,9 @@ def _stop_owned_server(server, identity):
 def main():
     with tempfile.TemporaryDirectory(prefix="ody-notes-native-") as directory, socket.socket() as chroma_guard:
         target = Path(directory)
-        for name in ("app.py", "HARNESS_VERSION"):
+        for name in ("app.py", "setup.py", "HARNESS_VERSION"):
             shutil.copy2(ROOT / name, target / name)
-        for name in ("core", "routes", "src", "services", "resources", "mcp_servers", "companion", "config", "static"):
+        for name in ("core", "routes", "src", "services", "resources", "mcp_servers", "config", "static"):
             shutil.copytree(ROOT / name, target / name, ignore=shutil.ignore_patterns("__pycache__", ".env", "secrets.env*", "*.db", "*.sqlite*"))
         chroma_guard.bind(("127.0.0.1", 0))
         with socket.socket() as app_port:
@@ -65,6 +66,9 @@ def main():
             FASTEMBED_CACHE_PATH=str(target / "fastembed"),
         )
         env.pop("PYTHONPATH", None)
+        # The app reads the account file when it starts, so create it first.
+        account = {"ODYSSEUS_ADMIN_USER": "notes-reference", "ODYSSEUS_ADMIN_PASSWORD": secrets.token_urlsafe(18)}
+        subprocess.run([sys.executable, "setup.py"], cwd=target, env={**env, **account}, stdin=subprocess.DEVNULL, check=True)
         server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
             cwd=target, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -89,7 +93,7 @@ def main():
                 raise RuntimeError("Disposable Notes server did not become ready")
             result = subprocess.run(
                 ["node", "tests/browser/notesNative.mjs"], cwd=ROOT,
-                env=dict(os.environ, ODYSSEUS_NOTES_RUNTIME_ORIGIN=origin, NOTES_TEST_PYTHON=sys.executable),
+                env=dict(os.environ, **account, ODYSSEUS_NOTES_RUNTIME_ORIGIN=origin, NOTES_TEST_PYTHON=sys.executable),
                 capture_output=True, text=True, timeout=120,
             )
             print(result.stdout, end="")

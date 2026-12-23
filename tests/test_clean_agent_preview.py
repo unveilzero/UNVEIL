@@ -3469,7 +3469,6 @@ def test_every_compactly_offered_preview_tool_has_valid_policy_permitted_call():
         'list_downloads': ({}, 'list downloads'),
         'manage_endpoints': ({'action': 'list'}, 'list configured endpoints'),
         'manage_mcp': ({'action': 'list'}, 'list connected MCP servers'),
-        'manage_tokens': ({'action': 'list'}, 'list API token names'),
         'manage_webhooks': ({'action': 'list'}, 'list configured webhooks'),
         'manage_settings': ({'action': 'list_tools'}, 'show the tool toggles'),
         'list_email_accounts': ({}, 'list my email accounts'),

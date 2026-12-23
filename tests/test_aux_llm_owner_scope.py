@@ -39,7 +39,7 @@ def _utility_kwargs(source: str, function_name: str) -> dict:
 def test_registered_manual_compaction_uses_session_owner_for_utility_endpoint():
     session_src = _src("routes/session_routes.py")
 
-    assert 'owner = getattr(session, "owner", None) or effective_user(request)' in session_src
+    assert 'owner = getattr(session, "owner", None) or get_current_user(request)' in session_src
     kwargs = _utility_kwargs(session_src, "compact_session")
     assert kwargs["owner"] == "owner"
     assert kwargs["fallback_url"] == "getattr(session, 'endpoint_url', None)"

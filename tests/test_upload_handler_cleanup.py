@@ -757,7 +757,7 @@ def test_note_calendar_and_document_routes_reserve_before_database_writes(monkey
             return None
 
     request = SimpleNamespace(
-        state=SimpleNamespace(current_user="alice", api_token=False),
+        state=SimpleNamespace(current_user="alice"),
         app=SimpleNamespace(state=SimpleNamespace()),
     )
 

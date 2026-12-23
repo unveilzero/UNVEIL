@@ -1703,36 +1703,7 @@ def _route_request():
     )
 
 
-def test_api_models_rejects_api_token_without_chat_scope(monkeypatch):
-    router = model_routes.setup_model_routes(model_discovery=None)
-
-    def fail_session():
-        raise AssertionError("model DB should not be queried without chat scope")
-
-    monkeypatch.setattr(model_routes, "SessionLocal", fail_session)
-
-    request = SimpleNamespace(
-        state=SimpleNamespace(
-            current_user="api",
-            api_token=True,
-            api_token_owner="alice",
-            api_token_scopes=["documents:read"],
-        ),
-        app=SimpleNamespace(
-            state=SimpleNamespace(
-                auth_manager=SimpleNamespace(is_configured=True, is_admin=lambda user: False),
-            ),
-        ),
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        _route_endpoint(router, "/api/models")(request)
-
-    assert exc.value.status_code == 403
-    assert "chat" in str(exc.value.detail)
-
-
-def test_api_models_scopes_api_token_to_token_owner(monkeypatch):
+def test_api_models_shows_own_and_shared_endpoints_only(monkeypatch):
     rows = [
         _route_ep("alice", "http://alice.example/v1", cached_models=["alice-model"], owner="alice"),
         _route_ep("shared", "http://shared.example/v1", cached_models=["shared-model"], owner=None),
@@ -1747,12 +1718,7 @@ def test_api_models_scopes_api_token_to_token_owner(monkeypatch):
     monkeypatch.setattr(threading, "Thread", _NoopThread)
 
     request = SimpleNamespace(
-        state=SimpleNamespace(
-            current_user="api",
-            api_token=True,
-            api_token_owner="alice",
-            api_token_scopes=["chat"],
-        ),
+        state=SimpleNamespace(current_user="alice"),
         app=SimpleNamespace(
             state=SimpleNamespace(
                 auth_manager=SimpleNamespace(

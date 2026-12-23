@@ -47,10 +47,8 @@ SOURCE_ROOTS = (
     "app.py",
     "launcher.py",
     "setup.py",
-    "companion",
     "config",
     "core",
-    "integrations",
     "mcp_servers",
     "routes",
     "scripts",
@@ -92,7 +90,6 @@ AREA_ORDER = (
     "Memory and skills",
     "Speech and vision models",
     "Auth and internal API",
-    "Integrations (Claude, Codex)",
     "Testing, capture and development tooling",
     "Build and release metadata",
 )
@@ -147,10 +144,8 @@ def _read_rank(read: "Read") -> tuple[int, int, str, int]:
     column quotes a call site that simply has no fallback to report.
     """
     if read.path.startswith("tests/"):
-        tier = 3
-    elif read.path.startswith("scripts/"):
         tier = 2
-    elif read.path.startswith("integrations/"):
+    elif read.path.startswith("scripts/"):
         tier = 1
     else:
         tier = 0
@@ -345,18 +340,15 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
     # -- Deployment and first run ------------------------------------------
     "ODYSSEUS_ADMIN_USER": (
         "Deployment and first run", USER,
-        "Username for the admin account created on first run. Setup uses env vars "
-        "first, then an interactive prompt, then a random password.",
+        "Username for the first admin account. Setup reads it only when there is no "
+        "account file yet. The default is `admin`.",
     ),
     "ODYSSEUS_ADMIN_PASSWORD": (
         "Deployment and first run", USER,
-        "Password for the admin account created on first run. Setup refuses a value "
-        "shorter than its minimum length rather than silently falling back.",
-    ),
-    "ODYSSEUS_SKIP_ADMIN_PROMPT": (
-        "Deployment and first run", USER,
-        "Any non-empty value suppresses the interactive admin-credential prompt even "
-        "on a TTY, for unattended installs.",
+        "Password for the first admin account, 8 characters to 72 bytes. Setup refuses a value "
+        "shorter than its minimum length rather than silently falling back. Setup reads "
+        "it only when there is no account file yet. Unset, setup asks in the terminal; "
+        "without a terminal it exits 1.",
     ),
     "ODYSSEUS_INPROCESS_TASKS": (
         "Deployment and first run", USER,
@@ -791,17 +783,6 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Security-relevant. Token that lets the in-app tool layer reach admin-gated "
         "routes over loopback. Unset generates a fresh per-process token, which is "
         "what you want unless something outside the process needs the same value.",
-    ),
-
-    # -- Integrations (Claude, Codex) ---------------------------------------
-    "ODYSSEUS_URL": (
-        "Integrations (Claude, Codex)", USER,
-        "Base URL of the Odysseus instance the bundled integration scripts call.",
-    ),
-    "ODYSSEUS_API_TOKEN": (
-        "Integrations (Claude, Codex)", USER,
-        "API token those scripts authenticate with. Both this and the URL are "
-        "required; the scripts name whichever is missing.",
     ),
 
     # -- Testing, capture and development tooling ---------------------------

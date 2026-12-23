@@ -40,7 +40,7 @@ DOMAIN_TOOLS = {
         "download_model", "cancel_download", "adopt_served_model", "tail_serve_output",
     },
     "sessions": {"create_session", "list_sessions", "send_to_session", "manage_session", "search_chats"},
-    "admin": {"manage_endpoints", "manage_mcp", "manage_tokens", "manage_webhooks", "manage_settings", "app_api"},
+    "admin": {"manage_endpoints", "manage_mcp", "manage_webhooks", "manage_settings", "app_api"},
     "orchestration": {"chat_with_model", "ask_teacher", "pipeline", "update_plan"},
 }
 

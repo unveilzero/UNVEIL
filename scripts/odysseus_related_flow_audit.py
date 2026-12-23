@@ -305,7 +305,6 @@ def flow_matrix() -> list[Flow]:
         _flow("admin_inventory_readonly", "settings", "Admin inventory read-only", [
             ("endpoints", "List configured model endpoints and summarize which ones are enabled.", ("manage_endpoints",), True),
             ("mcp", "List configured MCP servers and say which built-in tools are connected.", ("manage_mcp",), True),
-            ("tokens", "List API tokens by name and prefix only; do not create or reveal any secret token.", ("manage_tokens",), True),
             ("webhooks", "List webhook integrations and whether any reminder webhook is configured.", ("manage_webhooks", "manage_settings"), True),
         ]),
         _flow("workspace_file_shell_cleanup", "workspace", "Safe workspace file lifecycle", [

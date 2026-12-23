@@ -19,14 +19,14 @@ from src.tools.system import (  # noqa: F401
     do_api_call, do_app_api,
     _APP_API_BLOCKLIST_PREFIXES, _APP_API_BLOCKLIST_METHOD_PATH,
 )
-# Admin manage_* tools (endpoints/mcp/webhooks/tokens/settings) live in
+# Admin manage_* tools (endpoints/mcp/webhooks/settings) live in
 # src/agent_tools/admin_tools after the upstream registry migration (#3629).
 # Re-exported lazily via __getattr__: src.agent_tools.__init__ imports this
 # facade at top level, so a eager `from src.agent_tools.admin_tools import`
 # here would re-enter the partially-initialized agent_tools package (circular).
 _ADMIN_TOOL_SYMBOLS = (
     "do_manage_endpoints", "do_manage_mcp", "do_manage_webhooks",
-    "do_manage_tokens", "do_manage_settings",
+    "do_manage_settings",
     "_MCP_DENIED_COMMANDS", "_validate_mcp_command", "_mcp_allowed_commands",
 )
 

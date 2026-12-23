@@ -437,7 +437,6 @@ def test_rename_serializes_old_and_new_owner_and_stale_set_default_fails_closed(
         cookies={"odysseus_session": "admin-token"},
         app=SimpleNamespace(
             state=SimpleNamespace(
-                invalidate_token_cache=lambda: None,
                 session_manager=None,
                 research_handler=None,
                 upload_handler=None,

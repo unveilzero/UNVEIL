@@ -105,7 +105,9 @@ def _cookbook_create_req():
         prompt="{}",
         task_type="action",
         action="cookbook_serve",
-        trigger_type="webhook",
+        trigger_type="event",
+        trigger_event="session_created",
+        trigger_count=1,
     )
 
 
@@ -116,7 +118,6 @@ def _seed_action_task(
     action="summarize_emails",
     *,
     task_type="action",
-    webhook_token=None,
     next_run=None,
 ):
     db = session_factory()
@@ -128,10 +129,11 @@ def _seed_action_task(
             prompt="{}",
             task_type=task_type,
             action=action,
-            trigger_type="webhook",
+            trigger_type="event",
+            trigger_event="session_created",
+            trigger_count=1,
             status="active",
             output_target="session",
-            webhook_token=webhook_token,
             next_run=next_run,
         )
         db.add(task)
@@ -225,32 +227,6 @@ async def test_non_admin_cannot_manually_run_existing_cookbook_serve_task(
 
     assert exc.value.status_code == 403
     scheduler.run_task_now.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_webhook_rejects_stale_non_admin_cookbook_serve_task(
-    task_db, configured_auth
-):
-    _seed_action_task(
-        task_db,
-        "alice-task",
-        "alice",
-        action="cookbook_serve",
-        webhook_token="secret",
-    )
-    webhook_trigger = _endpoint("POST", "/api/tasks/{task_id}/webhook/{token}")
-
-    with pytest.raises(HTTPException) as exc:
-        await webhook_trigger("alice-task", "secret")
-
-    assert exc.value.status_code == 403
-    db = task_db()
-    try:
-        task = db.query(ScheduledTask).filter(ScheduledTask.id == "alice-task").first()
-        assert task.status == "paused"
-        assert task.next_run is None
-    finally:
-        db.close()
 
 
 @pytest.mark.asyncio

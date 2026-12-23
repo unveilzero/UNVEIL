@@ -20,4 +20,5 @@ if ! grep -Eq '^UNVEIL_ROOM_TOKEN=.{32,}' "$ENV_FILE"; then
   echo "Created the command room secret."
 fi
 docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml up -d --build
-echo "UNVEIL is updated and running."
+echo "UNVEIL is updated and the containers are started. If the login page does not open, read the log:"
+echo "  docker compose --env-file $ENV_FILE -f docker-compose.yml -f deploy/cloud/docker-compose.cloud.yml logs odysseus"

@@ -385,8 +385,6 @@ _TOOL_NAME_MAP = {
     "mcp_servers": "manage_mcp",
     "manage_webhooks": "manage_webhooks",
     "webhooks": "manage_webhooks",
-    "manage_tokens": "manage_tokens",
-    "tokens": "manage_tokens",
     "manage_documents": "manage_documents",
     "documents": "manage_documents",
     "manage_research": "manage_research",
@@ -980,7 +978,7 @@ def _raw_openai_tool_call_to_block(value) -> Optional[ToolBlock]:
         else:
             content = action
     elif tool_type in ("manage_tasks", "manage_skills", "api_call", "manage_endpoints",
-                       "manage_mcp", "manage_webhooks", "manage_tokens",
+                       "manage_mcp", "manage_webhooks",
                        "manage_documents", "manage_settings", "manage_notes",
                        "manage_research", "manage_bg_jobs"):
         content = json.dumps(args)

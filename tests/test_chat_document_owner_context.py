@@ -16,7 +16,7 @@ from tests.helpers.database import isolated_session_database
 def document_chat(tmp_path, monkeypatch):
     from routes import chat_routes, chat_helpers, session_routes
     from src.agent_tools import document_tools
-    from src.auth_helpers import effective_user
+    from src.auth_helpers import get_current_user
 
     monkeypatch.setenv("AUTH_ENABLED", "true")
     auth = AuthManager(str(tmp_path / "auth.json"))
@@ -30,7 +30,7 @@ def document_chat(tmp_path, monkeypatch):
         return chat_helpers.ChatContext(
             preface=[], rag_sources=[], web_sources=[], used_memories=[],
             messages=[{"role": "user", "content": "Summarize my writing"}],
-            context_length=4096, was_compacted=False, user=effective_user(request), uprefs={},
+            context_length=4096, was_compacted=False, user=get_current_user(request), uprefs={},
             preset=chat_helpers.PresetInfo(0.2, 128, None, None),
             preprocessed=chat_helpers.PreprocessedMessage("", "", "", [], []),
         )

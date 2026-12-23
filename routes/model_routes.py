@@ -47,7 +47,7 @@ from src.endpoint_resolver import (
     build_models_url,
     build_headers,
 )
-from src.auth_helpers import _auth_disabled, effective_user, owner_filter
+from src.auth_helpers import _auth_disabled, get_current_user, owner_filter
 from src.url_safety import check_outbound_url
 
 logger = logging.getLogger(__name__)
@@ -1455,7 +1455,7 @@ def _chatgpt_endpoint_visible(ep: Any, request: Request) -> bool:
     if not is_chatgpt_subscription_base(getattr(ep, "base_url", "") or ""):
         return True
     try:
-        user = effective_user(request)
+        user = get_current_user(request)
     except AttributeError:
         user = getattr(getattr(request, "state", None), "current_user", None)
     return (getattr(ep, "owner", None) or None) == (user or None)
@@ -1768,13 +1768,7 @@ def setup_model_routes(model_discovery):
         # Require auth; "" is the unconfigured single-user mode, treated as
         # "see everything" by _fetch_models.
         try:
-            if getattr(request.state, "api_token", False):
-                scopes = set(getattr(request.state, "api_token_scopes", []) or [])
-                if "chat" not in scopes:
-                    raise HTTPException(403, "API token is not scoped for chat")
-                if not getattr(request.state, "api_token_owner", None):
-                    raise HTTPException(403, "API token has no owner")
-            owner = effective_user(request) or ""
+            owner = get_current_user(request) or ""
 
             # Reject anonymous in configured deployments — no leaking the model
             # list to unauthenticated callers.

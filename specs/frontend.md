@@ -18,9 +18,9 @@ This spec covers the current browser app in:
 - `static/sw.js` and `static/manifest.json`;
 - frontend-oriented tests in `tests/*_js.py`, `tests/*.mjs`, `tests/bombadil-spec.ts`, static DOM/CSS/source-shape tests, and app/static tests such as `tests/test_app_static_mime.py`.
 
-`/backgrounds` remains registered in `app.py` but targets the absent `static/backgrounds.html`. Authentication middleware also gates it when auth is enabled, despite its handler docstring describing a public prototype page. This is a known route/static gap; the page is not a working frontend surface at the checked revision.
+`/backgrounds` remains registered in `app.py` but targets the absent `static/backgrounds.html`. Authentication middleware also gates it when auth is enabled. This is a known route/static gap; the page is not a working frontend surface at the checked revision.
 
-`static/manifest.json`, `static/index.html`, and `static/login.html` reference first-party PWA icon files under `static/icons/` (192px, 512px, and maskable). At runtime, route-specific manifests can also be generated as Blob URLs when supported, and per-route favicon links use generated inline SVG.
+`static/manifest.json` references first-party PWA icon files under `static/icons/` (192px, 512px, and maskable). The manifest is loaded with the login cookie. The iPhone home-screen icon (`static/icons/icon-192.png`) is put into `index.html` as a data URL when the page is served. Per-route favicon links use generated inline SVG.
 
 ## Current Call Sites Include
 
@@ -41,7 +41,7 @@ The browser runtime is a static native-ES-module SPA served by FastAPI, without 
 
 - stable `.js`/`.mjs` MIME registration;
 - the `/static` mount;
-- no-cache headers for `.js`, `.css`, and `.html` static source files;
+- `private, no-cache` headers for every static file;
 - nonce-injected SPA/login HTML serving;
 - SPA deep-link routes.
 
@@ -59,7 +59,7 @@ New extracted owners include `static/js/turnRendering.js` for live/canonical tur
 
 `core/middleware.py` owns CSP and security headers. `app.py` injects the per-request nonce into served HTML. New inline scripts or external scripts/styles/images/media must fit the CSP contract or explicitly update it.
 
-`/static/*` is public/auth-exempt. Frontend privilege gates are display-only; backend routes enforce authorization.
+`/static/*` needs a login, so `static/login.html` is self-contained and loads no other file. Frontend privilege gates are display-only; backend routes enforce authorization.
 
 XSS/DOM policy:
 
@@ -73,7 +73,7 @@ Storage/secrets policy:
 
 - localStorage/sessionStorage are for preferences, UI state, offline caches, and user-switch sentinels;
 - `static/js/init.js` owns user-switch storage cleanup;
-- raw API tokens, provider keys, HF tokens, and other credentials must not be persisted in browser storage unless a feature documents masking/stripping and backend storage ownership.
+- provider keys, HF tokens, and other credentials must not be persisted in browser storage unless a feature documents masking/stripping and backend storage ownership.
 
 ## Service Worker And PWA
 
@@ -83,9 +83,10 @@ Storage/secrets policy:
 - only `/` navigation uses network-first with cached-shell fallback; other navigation URLs are not replaced with the app shell;
 - JS/CSS use network-first behavior;
 - other static assets use cache-first with background refresh;
+- the install step stores only direct answers, so a redirect to the login page is not cached as the app shell;
 - `CACHE_NAME` bumps and `PRECACHE` updates must accompany cache policy or shell asset changes.
 
-`static/manifest.json` owns default PWA metadata, referencing the restored icons under `static/icons/`. Route-specific manifests can be generated as Blob URLs when supported; dynamic icons use the route's generated inline SVG, while the default manifest uses the static icons.
+`static/manifest.json` owns default PWA metadata, referencing the restored icons under `static/icons/`. Every SPA route uses this manifest and its static icons; per-route favicons use generated inline SVG.
 
 KaTeX and Mermaid are self-hosted and lazy-loaded through memoized, retry-after-failure promises in `static/js/markdown.js`; math placeholders preserve source until KaTeX arrives, detached PDF export renders its own container, and Mermaid fetches only when a diagram exists. Pyodide remains a jsDelivr-loaded optional runtime, so offline/PWA behavior is not fully self-contained.
 
@@ -137,10 +138,10 @@ State mutations belong to `application/state.js`; UI gets live read-only views, 
 
 ## Degraded And Platform Behavior
 
-- Server no-cache applies to `.js`, `.css`, and `.html` source files, not every static asset.
+- Server `private, no-cache` applies to every file under `/static`.
 - Service-worker cache changes can affect frontend behavior even when source files revalidate.
 - Mobile behavior uses separate CSS/media/hover/safe-area/`100dvh` handling and JS layout code; check it directly.
-- Browser APIs such as service workers, Blob route manifests, Web Speech, `getUserMedia`, visual viewport, and storage can be absent or restricted.
+- Browser APIs such as service workers, Web Speech, `getUserMedia`, visual viewport, and storage can be absent or restricted.
 - Local libraries and CDN globals degrade differently; document, markdown, math, diagrams, and code runner flows should handle missing globals where possible.
 - localStorage migrations and cross-user cleanup are part of compatibility.
 
@@ -154,7 +155,7 @@ Recent focused coverage includes model-key matching under Node, document-library
 
 Areas that still need explicit behavior verification include:
 
-- SPA route/static auth and no-cache headers;
+- SPA route/static no-cache headers (the login rule is covered by `tests/test_open_requests.py`);
 - CSP header contents and nonce injection for `/` and `/login`;
 - service-worker API/non-GET bypass and cache strategy;
 - complete service-worker precache membership versus HTML scripts/modules: stylesheet parity is covered by `tests/test_static_stylesheet_manifest.py`, and `tests/test_frontend_module_version_parity.py` checks selected app/index/SW versions plus regex-discovered JS/index URL identities, but neither proves complete graph evaluation;

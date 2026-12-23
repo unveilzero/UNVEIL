@@ -35,8 +35,8 @@ REQUEST_TIMEOUT_SECONDS = 120.0
 
 # Auth and endpoint routes the suite drives directly. Kept here so a
 # route rename shows up in one place rather than twelve.
+LOGIN_PAGE_PATH = "/login"
 LOGIN_PATH = "/api/auth/login"
-HEALTH_PATH = "/api/health"
 ENDPOINTS_PATH = "/api/model-endpoints"
 SESSION_PATH = "/api/session"
 
@@ -93,7 +93,7 @@ def _new_client(base_url: str, account: dict) -> httpx.Client:
     client = httpx.Client(base_url=base_url, timeout=REQUEST_TIMEOUT_SECONDS,
                           follow_redirects=True)
     try:
-        client.get(HEALTH_PATH)
+        client.get(LOGIN_PAGE_PATH)
     except httpx.HTTPError as exc:
         client.close()
         pytest.skip(f"no instance answering at {base_url} ({exc}). Boot one with "

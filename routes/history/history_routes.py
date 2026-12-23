@@ -7,11 +7,11 @@ import logging
 import re
 from typing import Dict, Any, Optional
 
-from fastapi import APIRouter, Request, HTTPException, Depends
+from fastapi import APIRouter, Request, HTTPException
 
 from core.models import ChatMessage
 from core.database import SessionLocal, ChatMessage as DbChatMessage, Session as DbSession
-from src.auth_helpers import effective_user, require_chat_api_token_scope
+from src.auth_helpers import get_current_user
 from src.topic_analyzer import analyze_topics
 from src.upload_handler import reserve_message_upload_references
 from src.attachment_refs import persistable_message_content
@@ -251,10 +251,7 @@ def _effort_mode(model: str, raw_effort: Any) -> str:
 
 
 def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
-    router = APIRouter(
-        tags=["history"],
-        dependencies=[Depends(require_chat_api_token_scope)],
-    )
+    router = APIRouter(tags=["history"])
 
     def _reserve_message_uploads(
         request: Request,
@@ -264,7 +261,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
         try:
             missing_id = reserve_message_upload_references(
                 upload_handler,
-                effective_user(request),
+                get_current_user(request),
                 content,
                 metadata,
             )
@@ -453,7 +450,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
                 db.close()
             result = session_manager.truncate_messages(session_id, keep_count)
             _remove_deleted_sft_trace_rows(
-                owner=effective_user(request),
+                owner=get_current_user(request),
                 session_id=session_id,
                 deleted_pairs=deleted_sft_pairs,
             )
@@ -479,7 +476,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             metadata = sanitize_client_message_metadata(body.get("metadata"))
             # UNVEIL security layer: the text is read as it is stored.
             await _enforce_message_guard(
-                persistable_message_content(content, metadata), owner=effective_user(request), session_id=session_id)
+                persistable_message_content(content, metadata), owner=get_current_user(request), session_id=session_id)
             _reserve_message_uploads(request, content, metadata)
             msg = ChatMessage(role=role, content=content, metadata=metadata)
             session_manager.add_message(session_id, msg)
@@ -554,7 +551,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
 
                 db.commit()
                 _remove_deleted_sft_trace_rows(
-                    owner=effective_user(request),
+                    owner=get_current_user(request),
                     session_id=session_id,
                     deleted_pairs=deleted_sft_pairs,
                 )
@@ -577,7 +574,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
             content = body.get("content")
             if not msg_id or not isinstance(content, str):
                 raise HTTPException(400, "msg_id and text content are required")
-            await _enforce_message_guard(content, owner=effective_user(request), session_id=session_id)
+            await _enforce_message_guard(content, owner=get_current_user(request), session_id=session_id)
 
             _reserve_message_uploads(request, content)
 
@@ -1140,8 +1137,7 @@ def setup_history_routes(session_manager, upload_handler=None) -> APIRouter:
     async def compact_session(request: Request, session_id: str):
         """Manually trigger context compaction for a session."""
         _verify_session_owner(request, session_id)
-        from src.auth_helpers import effective_user
-        owner = effective_user(request)
+        owner = get_current_user(request)
         try:
             session = session_manager.get_session(session_id)
         except KeyError:

@@ -27,7 +27,7 @@ Docker is the recommended path for normal testing:
 ```bash
 git clone https://github.com/odysseus-dev/odysseus.git
 cd odysseus
-cp .env.example .env
+cp .env.example .env       # then set ODYSSEUS_ADMIN_PASSWORD in .env
 docker compose up -d --build
 ```
 
@@ -37,6 +37,7 @@ Manual development uses Python 3.11+:
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
+python setup.py            # asks for the admin name and password
 python -m uvicorn app:app --host 127.0.0.1 --port 7000
 ```
 

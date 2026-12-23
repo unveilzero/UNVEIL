@@ -110,7 +110,7 @@ def test_interactive_sft_user_keeps_browser_timezone_by_default(monkeypatch):
 
     clear_user_time_context()
     monkeypatch.delenv("ODYSSEUS_SFT_FORCE_UTC_TIMEZONE", raising=False)
-    monkeypatch.setattr(chat_routes, "effective_user", lambda _request: "sft_alex_creator")
+    monkeypatch.setattr(chat_routes, "get_current_user", lambda _request: "sft_alex_creator")
 
     chat_routes._set_user_time_from_request(Request())
 
@@ -126,7 +126,7 @@ def test_sft_user_can_still_force_utc_timezone(monkeypatch):
 
     clear_user_time_context()
     monkeypatch.setenv("ODYSSEUS_SFT_FORCE_UTC_TIMEZONE", "1")
-    monkeypatch.setattr(chat_routes, "effective_user", lambda _request: "sft_alex_creator")
+    monkeypatch.setattr(chat_routes, "get_current_user", lambda _request: "sft_alex_creator")
 
     chat_routes._set_user_time_from_request(Request())
 

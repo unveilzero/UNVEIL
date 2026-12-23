@@ -137,8 +137,7 @@ Session scoping uses the authenticated owner and session as separate values. A
 bound editor-tool turn uses its server-owned session, not a model-selected one.
 The bridge is a **browser-only** flow: it requires an editor page to be open.
 For `/api/editor/agent`, clients must send `incognito: true` for private image
-results; omitted or false requests use normal gallery persistence. These
-owner-scoped routes do not accept delegated API tokens without a scope contract.
+results; omitted or false requests use normal gallery persistence.
 
 ---
 

@@ -2,12 +2,14 @@
 """Dedicated entrypoint for the standalone Windows portable launcher.
 
 Handles:
+- Creating the first admin account in a local window before anything else starts.
 - Immediate GUI splash screen creation using tkinter.
 - Suppressing console stream crashes in windowed GUI mode via NullWriter.
 - Spawning system tray icon via pystray and Pillow (lazy-loaded).
 - Auto-opening default browser pointing to the running backend.
 - Launching the FastAPI server (importing and running app.py).
 """
+import gc
 import os
 import sys
 import threading
@@ -36,9 +38,100 @@ if sys.stderr is None:
     sys.stderr = NullWriter()
 
 
+def show_start_error(text):
+    """Show why the app does not start: a message box on Windows, else stderr."""
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "UNVEIL", 0x10)
+    else:
+        print(text, file=sys.stderr)
+
+
+def ask_first_admin(create):
+    """Open the account window. Return True when `create(name, password)` succeeded.
+
+    A failure is shown in the window, and the window stays open. Return False
+    when the person closes the window.
+    """
+    import tkinter as tk
+
+    window = tk.Tk()
+    window.title("UNVEIL")
+    window.resizable(False, False)
+    window.configure(bg="#1a1c23", padx=28, pady=22)
+    colors = {"bg": "#1a1c23", "fg": "#d1d4e0"}
+
+    tk.Label(window, text="Create your admin account", font=("Segoe UI", 14, "bold"), bg="#1a1c23", fg="#e06c75").pack(pady=(0, 12))
+
+    def add_field(label, **options):
+        tk.Label(window, text=label, font=("Segoe UI", 10), anchor="w", **colors).pack(fill="x")
+        field = tk.Entry(window, width=38, **options)
+        field.pack(pady=(2, 10))
+        return field
+
+    name = add_field("User name")
+    name.insert(0, "admin")
+    password = add_field("Password", show="*")
+    repeat = add_field("Repeat the password", show="*")
+    message = tk.Label(window, text="", font=("Segoe UI", 9), wraplength=300, bg="#1a1c23", fg="#e06c75")
+    message.pack(pady=(0, 10))
+    created = False
+
+    def submit(_event=None):
+        nonlocal created
+        if password.get() != repeat.get():
+            message.config(text="The two passwords are not the same.")
+            return
+        try:
+            create(name.get(), password.get())
+        except Exception as error:
+            message.config(text=str(error) or type(error).__name__)
+            return
+        created = True
+        window.destroy()
+
+    tk.Button(window, text="Create account", font=("Segoe UI", 10), command=submit).pack()
+    window.bind("<Return>", submit)
+    password.focus_set()
+    window.mainloop()
+    return created
+
+
+def ensure_first_admin():
+    """Return when a usable admin account exists. Else exit with code 1."""
+    from core.first_admin import FirstAdminError, create_first_admin, first_admin_needed
+
+    try:
+        if not first_admin_needed():
+            return
+    except FirstAdminError as error:
+        show_start_error(str(error))
+        sys.exit(1)
+    try:
+        created = ask_first_admin(create_first_admin)
+    except Exception as error:
+        show_start_error(
+            "UNVEIL needs an admin account, and the window to create it cannot "
+            f"open ({type(error).__name__}: {error})."
+        )
+        sys.exit(1)
+    if not created:
+        sys.exit(1)
+    # The splash screen uses tkinter in another thread. Free the objects of the
+    # account window in this thread first.
+    gc.collect()
+
+
+if __name__ == "__main__":
+    # The same call as in app.py, so both use the same data folder.
+    from dotenv import load_dotenv
+    load_dotenv(encoding="utf-8-sig")
+    ensure_first_admin()
+
+
 splash_root = None
 
-# If running from a frozen PyInstaller bundle, launch the splash screen IMMEDIATELY
+# If running from a frozen PyInstaller bundle, launch the splash screen before the app import
 if getattr(sys, 'frozen', False):
     import tkinter as tk
 

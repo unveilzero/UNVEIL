@@ -1,4 +1,4 @@
-"""Authentication routes — login, logout, signup, status, user management."""
+"""Authentication routes: login, logout, status, user management."""
 
 from fastapi import APIRouter, Request, Response, HTTPException, UploadFile, File
 from pydantic import BaseModel
@@ -50,16 +50,6 @@ class LoginRequest(BaseModel):
     totp_code: Optional[str] = None
 
 
-class SetupRequest(BaseModel):
-    username: str
-    password: str
-
-
-class SignupRequest(BaseModel):
-    username: str
-    password: str
-
-
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
@@ -86,9 +76,6 @@ class SetAdminRequest(BaseModel):
 class ResetUserPasswordRequest(BaseModel):
     new_password: str
 
-
-class SetOpenRegistrationRequest(BaseModel):
-    enabled: bool
 
 SESSION_COOKIE = "odysseus_session"
 
@@ -124,8 +111,6 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     router = APIRouter(prefix="/api/auth", tags=["auth"])
 
     _login_limiter = RateLimiter(max_requests=15, window_seconds=60)
-    _signup_limiter = RateLimiter(max_requests=3, window_seconds=300)
-    _setup_limiter = RateLimiter(max_requests=3, window_seconds=300)
 
     def _get_current_user(request: Request) -> Optional[str]:
         token = request.cookies.get(SESSION_COOKIE)
@@ -145,44 +130,6 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
         if not user or not auth_manager.is_admin(user):
             raise HTTPException(403, "Admin only")
         return user
-
-    @router.post("/setup")
-    async def first_run_setup(body: SetupRequest, request: Request):
-        """Create initial admin account. Only works if no accounts exist."""
-        if not _setup_limiter.check(request.client.host):
-            raise HTTPException(429, "Too many requests — try again later")
-        if auth_manager.is_configured:
-            raise HTTPException(400, "Already configured")
-        if len(body.password) < PASSWORD_MIN_LENGTH:
-            raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
-        if len(body.username.strip()) < 1:
-            raise HTTPException(400, "Username is required")
-        if body.username.lower() in RESERVED_USERNAMES:
-            raise HTTPException(403, "Username is reserved")
-        ok = await asyncio.to_thread(auth_manager.setup, body.username, body.password)
-        if not ok:
-            raise HTTPException(500, "Setup failed")
-        return {"ok": True, "message": "Admin account created"}
-
-    @router.post("/signup")
-    async def signup(body: SignupRequest, request: Request):
-        """Create a new user account. Only works if signup is enabled by admin."""
-        if not _signup_limiter.check(request.client.host):
-            raise HTTPException(429, "Too many requests — try again later")
-        if not auth_manager.is_configured:
-            raise HTTPException(400, "Run setup first")
-        if not auth_manager.signup_enabled:
-            raise HTTPException(403, "Registration is disabled. Ask an admin for an account.")
-        if len(body.password) < PASSWORD_MIN_LENGTH:
-            raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
-        if len(body.username.strip()) < 1:
-            raise HTTPException(400, "Username is required")
-        if body.username.lower() in RESERVED_USERNAMES:
-            raise HTTPException(403, "Username is reserved")
-        ok = await asyncio.to_thread(auth_manager.create_user, body.username, body.password, is_admin=False)
-        if not ok:
-            raise HTTPException(409, "Username already taken")
-        return {"ok": True, "message": "Account created"}
 
     @router.post("/login")
     async def login(body: LoginRequest, request: Request, response: Response):
@@ -226,24 +173,11 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
 
     @router.get("/status")
     async def auth_status(request: Request):
-        token = request.cookies.get(SESSION_COOKIE)
-        result = auth_manager.status(token)
-        result["signup_enabled"] = auth_manager.signup_enabled
-        # Include the caller's effective privileges so the frontend can
-        # hide / dim UI controls the user isn't allowed to use. Admins get
-        # ADMIN_PRIVILEGES (everything on), regular users get their stored
-        # set merged with DEFAULT_PRIVILEGES.
-        try:
-            u = result.get("username")
-            if u:
-                result["privileges"] = auth_manager.get_privileges(u)
-        except Exception:
-            pass
-        return result
+        return auth_manager.status(request.cookies.get(SESSION_COOKIE))
 
     @router.get("/policy")
     async def auth_policy():
-        """Return public auth policy constants for the frontend."""
+        """Return auth policy constants for the frontend."""
         return auth_manager.policy()
 
     @router.post("/change-password")
@@ -633,14 +567,6 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                 if str(getattr(sess, "owner", None) or "").strip().lower() == old_username:
                     sess.owner = new_username
 
-        # The owner-rename loop above updated ApiToken.owner in the DB, but the
-        # bearer-token cache still maps each token to the OLD owner. Without
-        # refreshing it, the renamed user's API tokens resolve to the old (now
-        # non-existent) owner and stop reaching their data until the cache next
-        # goes dirty. Invalidate it now, like the token CRUD routes do.
-        invalidator = getattr(request.app.state, "invalidate_token_cache", None)
-        if callable(invalidator):
-            invalidator()
         return {"ok": True, "username": new_username, "renamed_self": old_username == user}
 
     @router.put("/users/{username}/admin")
@@ -668,68 +594,21 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             "self": target == (user or "").strip().lower(),
         }
 
-    @router.post("/signup-toggle", deprecated=True)
-    async def toggle_signup(request: Request):
-        """
-        Toggle open registration on/off. Admin only.
-
-        DEPRECATED: This endpoint uses toggle semantics which can lead to unsafe state changes.
-        Use PUT /open-signup instead.
-
-        This endpoint is kept for backward compatibility and may be removed in future versions.
-        """
-        user = _get_current_user(request)
-        if not user or not auth_manager.is_admin(user):
-            raise HTTPException(403, "Admin only")
-        auth_manager.signup_enabled = not auth_manager.signup_enabled
-        return {"ok": True, "signup_enabled": auth_manager.signup_enabled}
-
-    @router.put("/open-signup")
-    async def set_signup_enabled(body: SetOpenRegistrationRequest, request: Request):
-        """Set open signup enabled state. Admin only."""
-        user = _get_current_user(request)
-        if not user or not auth_manager.is_admin(user):
-            raise HTTPException(403, "Admin only")
-        auth_manager.signup_enabled = body.enabled
-        return {"ok": True,"signup_enabled": auth_manager.signup_enabled}
-
     @router.delete("/users")
     async def admin_delete_user(body: DeleteUserRequest, request: Request):
         user = _get_current_user(request)
         if not user or not auth_manager.is_admin(user):
             raise HTTPException(403, "Admin only")
 
-        def _invalidate_api_token_cache():
-            try:
-                invalidator = getattr(request.app.state, "invalidate_token_cache", None)
-                if invalidator:
-                    invalidator()
-            except Exception:
-                pass
-
-        try:
-            ok = auth_manager.delete_user(body.username, user)
-        except Exception:
-            # delete_user can touch ApiToken rows before a later auth-store write
-            # fails. Dirty the bearer cache anyway so a partial token purge does
-            # not leave already-cached tokens authenticating until restart.
-            _invalidate_api_token_cache()
-            raise
-        if not ok:
+        if not auth_manager.delete_user(body.username, user):
             raise HTTPException(400, "Cannot delete user")
-        # delete_user removes the user's ApiToken rows, but the bearer-auth
-        # middleware serves from an in-memory prefix->token cache that only
-        # rebuilds when flagged dirty. Without this, a deleted user's already
-        # cached token keeps authenticating until some other token op or a
-        # restart clears the cache. Mirror what the token routes do.
-        _invalidate_api_token_cache()
         return {"ok": True}
 
     # ---- Feature visibility (admin-managed) ----
 
     @router.get("/features")
     async def get_features():
-        """Public: returns which UI features are enabled."""
+        """Returns which UI features are enabled."""
         return _load_features()
 
     @router.post("/features")

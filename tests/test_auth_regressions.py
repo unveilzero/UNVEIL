@@ -93,99 +93,8 @@ def _auth_regressions_stubs(monkeypatch):
 from fastapi import HTTPException
 
 # ---------------------------------------------------------------------------
-# Auth routes -- open signup setter
-# ---------------------------------------------------------------------------
-
-def _auth_route_endpoint(path: str, method: str):
-    from routes.auth_routes import setup_auth_routes
-
-    auth_manager = MagicMock()
-    router = setup_auth_routes(auth_manager)
-    for route in router.routes:
-        if getattr(route, "path", "") == path and method in getattr(route, "methods", set()):
-            return auth_manager, route.endpoint
-    raise AssertionError(f"{method} {path} route not registered")
-
-
-def _fake_auth_request(token="session-token"):
-    from routes.auth_routes import SESSION_COOKIE
-
-    req = SimpleNamespace()
-    req.cookies = {SESSION_COOKIE: token}
-    req.client = SimpleNamespace(host="127.0.0.1")
-    return req
-
-
-def test_set_signup_enabled_true_is_idempotent():
-    from routes.auth_routes import SetOpenRegistrationRequest
-
-    auth, target = _auth_route_endpoint("/api/auth/open-signup", "PUT")
-    auth.get_username_for_token.return_value = "admin"
-    auth.is_admin.return_value = True
-
-    request = _fake_auth_request()
-    auth.signup_enabled = False
-
-    out = asyncio.run(target(body=SetOpenRegistrationRequest(enabled=True),request=request))
-
-    assert out == {"ok": True, "signup_enabled": True}
-    assert auth.signup_enabled is True
-
-    out = asyncio.run(target(body=SetOpenRegistrationRequest(enabled=True), request=request))
-
-    assert out == {"ok": True, "signup_enabled": True}
-    assert auth.signup_enabled is True
-
-def test_set_signup_enabled_false_is_idempotent():
-    from routes.auth_routes import SetOpenRegistrationRequest
-
-    auth, target = _auth_route_endpoint("/api/auth/open-signup", "PUT")
-    auth.get_username_for_token.return_value = "admin"
-    auth.is_admin.return_value = True
-
-    request = _fake_auth_request()
-    auth.signup_enabled = True
-
-    out = asyncio.run(target(body=SetOpenRegistrationRequest(enabled=False), request=request))
-
-    assert out == {"ok": True, "signup_enabled": False}
-    assert auth.signup_enabled is False
-
-    out = asyncio.run(target(body=SetOpenRegistrationRequest(enabled=False), request=request))
-
-    assert out == {"ok": True, "signup_enabled": False}
-    assert auth.signup_enabled is False
-
-def test_set_signup_enabled_requires_admin():
-    from routes.auth_routes import SetOpenRegistrationRequest
-
-    auth, target = _auth_route_endpoint("/api/auth/open-signup", "PUT")
-    auth.get_username_for_token.return_value = "bob"
-    auth.is_admin.return_value = False
-    auth.signup_enabled = False
-
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(target(body=SetOpenRegistrationRequest(enabled=True), request=_fake_auth_request()))
-
-    assert exc.value.status_code == 403
-    assert auth.signup_enabled is False
-
-# ---------------------------------------------------------------------------
 # Research endpoints — `_require_user` rejects anonymous
 # ---------------------------------------------------------------------------
-
-def _build_research_router():
-    """Construct the research router with a mock research_handler so we
-    can fish out the inner `_require_user` helper without booting the
-    full app."""
-    from routes.research_routes import setup_research_routes
-    rh = MagicMock()
-    setup_research_routes(rh)
-    # The helper lives inside the setup closure. Easiest way to exercise
-    # it: re-import the module and grab the symbol via its source.
-    # Instead, exercise it via the route helper that has request:Request.
-    return rh
-
 
 def _fake_request(user=None):
     """Cheap stand-in for fastapi.Request — only `request.state.current_user`
@@ -303,7 +212,6 @@ def test_pop_notifications_owner_filtered(monkeypatch):
     # Reuse the real class so the test catches future regressions of
     # the filter logic.
     import sys, types
-    from unittest.mock import MagicMock as _MM
     # `task_scheduler` pulls in lots of helpers — stub the ones it uses.
     # monkeypatch.setitem, not a bare assignment: a plain write leaves these
     # empty stubs in sys.modules for the rest of the session, and every later

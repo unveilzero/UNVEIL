@@ -387,8 +387,6 @@ def test_explicit_session_lifecycle_operations_select_session_tool(prompt, tool)
     ("List endpoint configurations and flag disabled ones.", "manage_endpoints"),
     ("Check connected MCP servers and their registered tools.", "manage_mcp"),
     ("List installed MCP server connections.", "manage_mcp"),
-    ("List API tokens by name and prefix only.", "manage_tokens"),
-    ("Show configured access token names without secrets.", "manage_tokens"),
     ("Check webhook integrations and whether reminders are configured.", "manage_webhooks"),
     ("List configured webhooks and their enabled status.", "manage_webhooks"),
 ])

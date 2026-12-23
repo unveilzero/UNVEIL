@@ -21,10 +21,11 @@ UNVEIL is a fork of [Odysseus](https://github.com/odysseus-dev/odysseus), mainta
 git clone https://github.com/unveilzero/UNVEIL.git
 cd UNVEIL
 cp .env.example .env
+# edit .env: set ODYSSEUS_ADMIN_PASSWORD, at least 8 characters
 docker compose up -d --build
 ```
 
-Open `http://localhost:7011` when the containers are healthy. The first admin password is printed in `docker compose logs odysseus`.
+Open `http://localhost:7011` when the containers are healthy. Sign in as `admin` with the password you set. To use another name, set `ODYSSEUS_ADMIN_USER` too. If no password is set, the app does not start and `docker compose logs odysseus` shows why.
 
 The compose files build the image from this source. They do not pull the upstream Odysseus image, which does not contain the security layer.
 

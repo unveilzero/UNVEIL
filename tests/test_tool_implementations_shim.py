@@ -32,7 +32,7 @@ _EXPECTED = [
     "do_list_serve_presets", "do_manage_calendar", "do_manage_contact",
     "do_manage_endpoints", "do_manage_mcp", "do_manage_notes",
     "do_manage_research", "do_manage_settings", "do_manage_skills",
-    "do_manage_tasks", "do_manage_tokens", "do_manage_webhooks",
+    "do_manage_tasks", "do_manage_webhooks",
     "do_resolve_contact", "do_search_chats", "do_search_hf_models",
     "do_serve_model", "do_serve_preset", "do_stop_served_model",
     "do_tail_serve_output", "do_trigger_research", "do_vault_get",

@@ -3076,7 +3076,6 @@ def test_false_unavailable_tool_claim_ignores_unselected_calendar_tool():
 def test_qwen_router_selects_admin_inventory_tools():
     assert "manage_settings" in al._qwen38_router_tool_names("show which agent tools are currently disabled")
     assert "manage_settings" in al._qwen38_router_tool_names("turn image generation back on now")
-    assert "manage_tokens" in al._qwen38_router_tool_names("list API tokens by name and prefix only")
     assert "manage_webhooks" in al._qwen38_router_tool_names("list webhook integrations")
     assert "manage_mcp" in al._qwen38_router_tool_names("list MCP servers")
 
@@ -3089,10 +3088,6 @@ def test_qwen_explicit_admin_requests_build_safe_args():
     assert al._parse_qwen_explicit_admin_request("turn image generation back on now") == (
         "manage_settings",
         json.dumps({"action": "list_tools"}),
-    )
-    assert al._parse_qwen_explicit_admin_request("list API tokens by name and prefix only") == (
-        "manage_tokens",
-        json.dumps({"action": "list"}),
     )
     assert al._parse_qwen_explicit_admin_request("list webhook integrations") == (
         "manage_webhooks",

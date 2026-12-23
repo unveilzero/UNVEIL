@@ -4,7 +4,7 @@ Last updated: dev@2e2bb52 | 2026-08-16
 
 ## Scope
 
-Canonical provider identity `opencode` with Zen/Go endpoint variants; OpenAI-compatible transport and webhook presets in `src/llm_core.py` and canonical `routes/webhook/webhook_routes.py`, with the top-level route module retained as a compatibility shim.
+Canonical provider identity `opencode` with Zen/Go endpoint variants; OpenAI-compatible transport in `src/llm_core.py`.
 
 ## Shape
 

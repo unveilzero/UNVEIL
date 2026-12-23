@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from dateutil.rrule import rrulestr
 
 from core.database import SessionLocal, CalendarCal, CalendarDeletedEvent, CalendarEvent, Note
-from src.auth_helpers import effective_user, require_user
+from src.auth_helpers import get_current_user, require_user
 from src.upload_limits import read_upload_limited, ICS_MAX_BYTES
 from src.upload_handler import reserve_upload_references
 
@@ -957,7 +957,7 @@ def setup_calendar_routes(upload_handler=None) -> APIRouter:
     def _reserve_calendar_uploads(request: Request, *values) -> None:
         missing_id = reserve_upload_references(
             upload_handler,
-            effective_user(request),
+            get_current_user(request),
             *values,
         )
         if missing_id:

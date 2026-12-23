@@ -33,87 +33,6 @@ def get_current_user(request: Request) -> Optional[str]:
     return getattr(request.state, 'current_user', None)
 
 
-def effective_user(request: Request) -> Optional[str]:
-    """The real human behind the request, for ownership/attribution.
-
-    Cookie sessions resolve to the logged-in username. Bearer ``ody_`` callers
-    come through as the sandboxed pseudo-user "api" so they can't wander into
-    cookie/user routes by default, but their token was minted by, and belongs
-    to, a real owner stamped on ``request.state.api_token_owner``. Routes that
-    should attribute a token's actions to that owner (sessions, chat history)
-    call this instead of :func:`get_current_user`, so a paired client sees and
-    creates the SAME data as the owner's desktop UI rather than a separate
-    "api"-owned silo.
-
-    For cookie sessions this is identical to :func:`get_current_user`, so
-    swapping a route over is a no-op for browser users. A bearer token with no
-    owner falls back to :func:`get_current_user` (the "api" pseudo-user), so it
-    never escalates.
-    """
-    if getattr(request.state, "api_token", False):
-        owner = getattr(request.state, "api_token_owner", None)
-        if owner:
-            return owner
-    return get_current_user(request)
-
-
-def _is_api_token_request(request: Request) -> bool:
-    """Return True when middleware authenticated a bearer API token."""
-    return bool(getattr(request.state, "api_token", False))
-
-
-def is_delegated_credential(request: Request) -> bool:
-    """Whether this request arrived on a credential acting FOR a human.
-
-    A bearer API token is minted by a person and then handed to something
-    else: an integration, a script, a third party. :func:`effective_user`
-    resolves it back to that person for ownership and attribution, which is
-    correct for data but wrong for authority. Only admins can mint tokens, so
-    every token resolves to an admin, and any gate that asks "is the owner an
-    admin?" answers yes for a credential the owner has given away.
-
-    Security decisions about what the AGENT may do should ask this instead, so
-    a token cannot inherit the shell merely because its owner could use one.
-    """
-    return _is_api_token_request(request)
-
-
-def require_api_token_scope(request: Request, scope: str) -> Optional[str]:
-    """Require ``scope`` when the request is authenticated by an API token.
-
-    Browser sessions are unaffected.  Scoped bearer routes use this before
-    touching owner data so resolving the token back to its owner never also
-    grants the owner's interactive-session authority.
-    """
-    if not _is_api_token_request(request):
-        return get_current_user(request)
-    scopes = set(getattr(request.state, "api_token_scopes", []) or [])
-    if scope not in scopes:
-        raise HTTPException(403, f"API token missing required scope: {scope}")
-    owner = getattr(request.state, "api_token_owner", None)
-    if not owner:
-        raise HTTPException(403, "API token has no owner")
-    return owner
-
-
-def require_chat_api_token_scope(request: Request) -> Optional[str]:
-    """FastAPI dependency for chat/session/history bearer surfaces."""
-    return require_api_token_scope(request, "chat")
-
-
-def require_authenticated_request(request: Request) -> str:
-    """Allow either a browser session or a valid bearer API token.
-
-    This is intentionally narrower than :func:`require_user`: use it only for
-    routes that need authentication but do not read or mutate owner-scoped
-    user data. Owner-scoped routes should use ``require_user`` for browser
-    sessions or their own API-token scope/owner gate.
-    """
-    if _is_api_token_request(request):
-        return effective_user(request) or ""
-    return require_user(request)
-
-
 def _auth_disabled() -> bool:
     """True when the operator has explicitly turned off auth via .env.
     Mirrors the AUTH_ENABLED parse in app.py / core/middleware.py so the
@@ -128,7 +47,7 @@ def storage_owner_for_request(request: Request) -> Optional[str]:
     no-login mode a stable storage identity instead of writing new data as
     legacy NULL/ownerless state.
     """
-    return effective_storage_owner(effective_user(request))
+    return effective_storage_owner(get_current_user(request))
 
 
 def require_user(request: Request) -> str:
@@ -150,9 +69,6 @@ def require_user(request: Request) -> str:
     Use this on routes that touch user data so middleware misconfig can't
     open them up.
     """
-    if _is_api_token_request(request):
-        raise HTTPException(403, "API tokens must use a scope-aware API route")
-
     u = get_current_user(request)
     if u:
         return u

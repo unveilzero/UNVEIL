@@ -79,9 +79,9 @@ def _save_config(cfg: dict):
 
 
 def _bind_config_owner(cfg: dict, request: Request):
-    from src.auth_helpers import effective_user
+    from src.auth_helpers import get_current_user
     from src.owner_identity import effective_storage_owner
-    owner = effective_storage_owner(effective_user(request))
+    owner = effective_storage_owner(get_current_user(request))
     if not owner or (cfg.get("owner") and cfg["owner"] != owner):
         raise HTTPException(403, "Vault configuration requires its explicit owner")
     if not cfg.get("owner"):

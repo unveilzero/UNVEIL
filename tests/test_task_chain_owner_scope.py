@@ -51,7 +51,7 @@ def _seed_task(task_id, owner, *, then_task_id=None):
             name=task_id,
             prompt="do work",
             task_type="llm",
-            trigger_type="webhook",
+            trigger_type="event",
             status="active",
             output_target="session",
             then_task_id=then_task_id,
@@ -69,7 +69,9 @@ async def test_create_task_rejects_cross_owner_chain_target():
 
     req = task_routes.TaskCreate(
         prompt="alice source",
-        trigger_type="webhook",
+        trigger_type="event",
+        trigger_event="session_created",
+        trigger_count=1,
         then_task_id="bob-target-create",
     )
     with pytest.raises(HTTPException) as exc:

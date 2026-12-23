@@ -55,19 +55,11 @@ TOKEN_TTL = 60 * 60 * 24 * 7  # 7 days
 # Usernames the auth + middleware layer reserves for request sentinels and
 # internal storage owners; they must never belong to a real login account.
 # "internal-tool" is the most dangerous because `core.middleware.require_admin`
-# treats it as the in-process tool loopback. "api" collides with bearer-token
-# attribution. "demo"/"system" are synthetic owners already special-cased by
+# treats it as the in-process tool loopback. "api" stays reserved: stored rows
+# can carry it as their owner. "demo"/"system" are synthetic owners already special-cased by
 # scheduler/assistant/research paths. The Default/Local owner is a storage
 # bucket for explicit auth-disabled no-login mode, not a login username.
 RESERVED_USERNAMES = frozenset(RESERVED_AUTH_USERNAMES)
-
-
-def normalize_known_username(users: Dict[str, Any], username: str | None) -> Optional[str]:
-    """Return a normalized username only when it exists in the auth user map."""
-    key = str(username or "").strip().lower()
-    if not key or key not in users:
-        return None
-    return key
 
 
 def _hash_password(password: str) -> str:
@@ -102,9 +94,6 @@ class AuthManager:
         # concurrent create/delete/rename/privilege operations don't interleave
         # and corrupt the user database.
         self._config_lock = threading.Lock()
-        # Guards the first-run setup check-and-write so concurrent requests
-        # cannot both observe is_configured==False and both create admin accounts.
-        self._setup_lock = threading.Lock()
         self._load()
         self._load_sessions()
         self._migrate_single_user()
@@ -128,7 +117,7 @@ class AuthManager:
                 logger.info("Auth config loaded")
             else:
                 self._config = {}
-                logger.info("No auth config found — first-run setup required")
+                logger.info("No auth config found")
         except Exception as e:
             logger.error(f"Failed to load auth config: {e}")
             self._config = {}
@@ -226,38 +215,20 @@ class AuthManager:
         return self._config.get("users", {})
 
     @property
-    def signup_enabled(self) -> bool:
-        return self._config.get("signup_enabled", False)
-
-    @signup_enabled.setter
-    def signup_enabled(self, value: bool):
-        with self._config_lock:
-            self._config["signup_enabled"] = value
-            self._save()
-
-    @property
     def is_configured(self) -> bool:
         return len(self.users) > 0
 
     def policy(self) -> dict:
-        """Return public auth policy constants for the frontend."""
+        """Return auth policy constants for the frontend."""
         return {
             "password_min_length": PASSWORD_MIN_LENGTH,
             "reserved_usernames": sorted(RESERVED_USERNAMES),
-            "signup_enabled": self.signup_enabled,
             "session_days": TOKEN_TTL // 86400,
         }
 
     # ------------------------------------------------------------------
     # Account management
     # ------------------------------------------------------------------
-
-    def setup(self, username: str, password: str) -> bool:
-        """First-run admin setup. Only works if no users exist."""
-        with self._setup_lock:
-            if self.is_configured:
-                return False
-            return self.create_user(username, password, is_admin=True)
 
     def create_user(self, username: str, password: str, is_admin: bool = False) -> bool:
         """Create a new user account."""
@@ -297,22 +268,6 @@ class AuthManager:
             if username == requesting_user:
                 return False
             if not self.users.get(requesting_user, {}).get("is_admin"):
-                return False
-            # Revoke API bearer tokens before removing the auth row. The bearer
-            # path authenticates from ApiToken rows and does not require the
-            # owner to still exist, so a successful delete must not leave active
-            # rows behind. If the token store is unavailable, fail closed and
-            # keep the user/session state intact so the admin can retry.
-            try:
-                from core.database import get_db_session, ApiToken
-                with get_db_session() as db:
-                    removed_tokens = db.query(ApiToken).filter(ApiToken.owner == username).delete()
-                if removed_tokens:
-                    logger.info(
-                        f"Revoked {removed_tokens} API token(s) owned by deleted user '{username}'"
-                    )
-            except Exception:
-                logger.warning(f"Failed to revoke API tokens for deleted user '{username}'")
                 return False
             del self._config["users"][username]
             self._save()
@@ -680,14 +635,16 @@ class AuthManager:
         return revoked
 
     def status(self, token: Optional[str]) -> Dict[str, Any]:
+        """What the login page and the app may know about this session.
+
+        Without a valid session the answer has one field.
+        """
         username = self.get_username_for_token(token)
-        authenticated = username is not None
-        result = {
-            "configured": self.is_configured,
-            "authenticated": authenticated,
+        if username is None:
+            return {"authenticated": False}
+        return {
+            "authenticated": True,
             "username": username,
-            "is_admin": self.is_admin(username) if username else False,
+            "is_admin": self.is_admin(username),
+            "privileges": self.get_privileges(username),
         }
-        if authenticated:
-            result["privileges"] = self.get_privileges(username)
-        return result

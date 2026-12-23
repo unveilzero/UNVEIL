@@ -188,6 +188,9 @@ including every file in the previous exact 88-file Wave 3 gate. It adds relevant
 Wave 5B lifecycle, shell, scheduler, Cookbook, background, browser transport and
 research fallback regressions. Run in an environment with functional bubblewrap:
 
+The list records the gate at the time of this report. One of its files was
+removed later, so run it on the commit of this report.
+
 ```sh
 python3 -m pytest -q -rs $(cat docs/runtime-decomposition/wave-3-checkpoint-a-tests.txt)
 python3 -m compileall -q app.py core routes services src tests scripts

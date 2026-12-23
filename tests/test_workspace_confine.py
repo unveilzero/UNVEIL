@@ -594,18 +594,11 @@ def test_request_workspace_gate(ws, monkeypatch):
     assert cr._resolve_request_workspace(object(), "/nonexistent/xyz") == ("", "/nonexistent/xyz")
 
 
-def test_request_workspace_gate_uses_api_token_owner(ws, monkeypatch):
-    """Bearer clients must bind workspaces using their real owner, not api."""
+def test_request_workspace_gate_checks_the_signed_in_user(ws, monkeypatch):
     import routes.chat_routes as cr
     import src.tool_security as ts
 
-    request = SimpleNamespace(
-        state=SimpleNamespace(
-            current_user="api",
-            api_token=True,
-            api_token_owner="admin",
-        )
-    )
+    request = SimpleNamespace(state=SimpleNamespace(current_user="admin"))
     seen = []
     monkeypatch.setattr(ts, "owner_is_admin_or_single_user", lambda owner: seen.append(owner) or True)
 

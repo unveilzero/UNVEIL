@@ -586,7 +586,6 @@ async def run_teacher_inline(
     client_runtime_context: Optional[Dict[str, Any]] = None,
     plan_mode: bool = False,
     request_authority=None,
-    delegated_credential: bool = False,
 ):
     """Async generator. Yields SSE event strings.
 
@@ -706,7 +705,6 @@ async def run_teacher_inline(
         external_untrusted_context_seen=external_untrusted_context_seen,
         client_runtime_context=deepcopy(client_runtime_context),
         plan_mode=plan_mode,
-        delegated_credential=delegated_credential,
         _is_teacher_run=True,
     )) as stream:
         async for evt_str in stream:

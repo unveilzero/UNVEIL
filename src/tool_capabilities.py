@@ -18,7 +18,7 @@ from typing import Any, Iterable, Mapping
 
 from src.command_room import wire
 from src.tool_approval_scopes import CHAT_SESSION_APPROVAL_CONTEXT_MARKER
-from src.tool_security import BUILTIN_EMAIL_TOOLS, is_public_blocked_tool
+from src.tool_security import BUILTIN_EMAIL_TOOLS
 
 
 class ToolEffect(str, Enum):
@@ -289,7 +289,6 @@ _register(
         "manage_endpoints",
         "manage_mcp",
         "manage_settings",
-        "manage_tokens",
         "manage_webhooks",
     },
     ToolEffect.ADMIN_CHANGE,
@@ -506,7 +505,6 @@ _PRIVATE_ACTION_READS: Mapping[str, frozenset[str]] = MappingProxyType(
         "manage_email_state": frozenset({"list_blocked"}),
         "manage_endpoints": frozenset({"list"}),
         "manage_mcp": frozenset({"list", "list_tools"}),
-        "manage_tokens": frozenset({"list"}),
         "manage_webhooks": frozenset({"list"}),
         "manage_settings": frozenset({"list", "get", "list_tools"}),
     }
@@ -553,7 +551,6 @@ _PRIVATE_ACTION_WRITES: Mapping[str, frozenset[str]] = MappingProxyType(
         "manage_settings": frozenset(
             {"set", "delete", "reset", "disable_tool"}
         ),
-        "manage_tokens": frozenset({"create", "delete"}),
         "manage_webhooks": frozenset({"add", "delete", "enable", "disable"}),
     }
 )
@@ -573,7 +570,6 @@ _ACTION_DESTRUCTIVE: Mapping[str, frozenset[str]] = MappingProxyType(
         "manage_settings": frozenset({"delete", "reset"}),
         "manage_skills": frozenset({"delete"}),
         "manage_tasks": frozenset({"delete"}),
-        "manage_tokens": frozenset({"delete"}),
         "manage_webhooks": frozenset({"delete"}),
     }
 )
@@ -1019,18 +1015,6 @@ def messages_contain_external_untrusted_context(messages: Iterable[dict]) -> boo
     return False
 
 
-def delegated_tool_is_blocked(tool_name: Any, content: Any = None) -> bool:
-    """Filter tool names for discovery and concrete workspace reads at dispatch."""
-    # The bridge exposes these spellings for the same filesystem surfaces.
-    if isinstance(tool_name, str):
-        tool_name = tool_name.strip()
-        tool_name = {"list_dir": "ls", "find_files": "glob"}.get(tool_name, tool_name)
-    return is_public_blocked_tool(tool_name) or (
-        content is not None
-        and ToolEffect.READ_WORKSPACE in capabilities_for_action(tool_name, content).effects
-    )
-
-
 _SERVER_OWNED_CONTROL_PLANE_SOURCES = frozenset(
     {
         "skills",
@@ -1190,9 +1174,6 @@ class ToolRunSecurityContext:
     # The bypass affects only this automatic gate; current tool policy, ownership,
     # workspace confinement, and execution/sandbox restrictions still apply.
     approval_gate_bypassed: bool = False
-    # Driven by a bearer API token, not a person at a browser. Privileged
-    # tools are refused outright and no approval can lift that.
-    delegated_credential: bool = False
     explicit_untrusted_seen: bool = False
     prompt_external_untrusted_seen: bool = False
 
@@ -1210,12 +1191,7 @@ class ToolRunSecurityContext:
     def observe_messages(self, messages: Iterable[dict]) -> None:
         """Apply server-owned chat scope and promote untrusted prompt context."""
         message_list = list(messages or ())
-        if self.delegated_credential:
-            # A delegated run has no human to grant chat-session scope, so a
-            # grant sitting in this chat's history (left by the owner's own
-            # browser) must not be picked up by a token driving the same chat.
-            self.approval_gate_bypassed = False
-        elif any(
+        if any(
             isinstance(message, dict)
             and isinstance(message.get("metadata"), dict)
             and message["metadata"].get(
@@ -1242,17 +1218,6 @@ class ToolRunSecurityContext:
             self.prompt_external_untrusted_seen = True
 
     def decision_for(self, tool_name: Any, content: Any = None) -> ToolGateDecision:
-        # Checked before the bypasses below, because neither may lift it, and
-        # kept independent of external_untrusted_context_seen so it holds on a
-        # run where that gate never arms and raises no prompt to bypass.
-        if self.delegated_credential and delegated_tool_is_blocked(tool_name, content):
-            return ToolGateDecision(
-                False,
-                (
-                    f"Tool '{tool_name}' is not available to API-token callers. "
-                    "It requires an interactive session."
-                ),
-            )
         # A network ask waits for its own exact approval. It stands before the
         # bypasses below, so no setting and no task or chat approval covers it.
         if is_network_ask(tool_name, content):

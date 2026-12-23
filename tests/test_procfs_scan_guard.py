@@ -27,8 +27,6 @@ APP_TREES = (
     "services",
     "scripts",
     "mcp_servers",
-    "integrations",
-    "companion",
 )
 
 # Calls that enumerate a directory's entries. Reading one known file under

@@ -230,7 +230,7 @@ def _chat_stream_endpoint(
 
     monkeypatch.setattr(chat_routes, "coerce_message_and_session", lambda *args, **kwargs: ("hello", "session-1"))
     monkeypatch.setattr(chat_routes, "_verify_session_owner", lambda *args, **kwargs: None)
-    monkeypatch.setattr(chat_routes, "effective_user", lambda request: "alice")
+    monkeypatch.setattr(chat_routes, "get_current_user", lambda request: "alice")
     monkeypatch.setattr(chat_routes, "_clear_orphaned_session_endpoint", lambda *args, **kwargs: False)
     monkeypatch.setattr(chat_routes, "_recover_empty_session_model", lambda *args, **kwargs: False)
     monkeypatch.setattr(chat_routes, "_enforce_chat_privileges", lambda *args, **kwargs: None)
@@ -1196,7 +1196,7 @@ def _chat_endpoint(
         return context
 
     monkeypatch.setattr(chat_routes, "_verify_session_owner", lambda *args, **kwargs: None)
-    monkeypatch.setattr(chat_routes, "effective_user", lambda request: owner)
+    monkeypatch.setattr(chat_routes, "get_current_user", lambda request: owner)
     monkeypatch.setattr(chat_routes, "_clear_orphaned_session_endpoint", lambda *args, **kwargs: False)
     monkeypatch.setattr(chat_routes, "_recover_empty_session_model", lambda *args, **kwargs: False)
     monkeypatch.setattr(chat_routes, "_enforce_chat_privileges", lambda *args, **kwargs: None)

@@ -23,6 +23,8 @@ if [ -f .env ]; then
     while IFS='=' read -r key value; do
         [[ "$key" =~ ^[[:space:]]*# ]] && continue
         [[ -z "${key// }" ]] && continue
+        # setup.py reads the admin name and password from .env itself.
+        [[ "$key" == *ODYSSEUS_ADMIN_* ]] && continue
         value="${value%%#*}"
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
@@ -35,8 +37,8 @@ fi
 PORT="${ODYSSEUS_PORT:-${APP_PORT:-7860}}"   # 7860, not 7000 — macOS AirPlay Receiver holds 7000.
 HOST="${ODYSSEUS_HOST:-${APP_BIND:-127.0.0.1}}" # Set APP_BIND=0.0.0.0 in .env for LAN/Tailscale access.
 # The port only reaches uvicorn as a flag, so export it too: everything that
-# builds a URL for this instance — internal_api_base(), the companion pairing
-# code, the MCP OAuth callback — reads APP_PORT and would otherwise assume 7000.
+# builds a URL for this instance (internal_api_base(), the MCP OAuth callback)
+# reads APP_PORT and would otherwise assume 7000.
 export APP_PORT="$PORT"
 PROBE_HOST="$HOST"
 if [ "$PROBE_HOST" = "0.0.0.0" ] || [ "$PROBE_HOST" = "::" ]; then
@@ -161,8 +163,9 @@ if "$VENV_PY" -m pip show chromadb-client >/dev/null 2>&1; then
     "$VENV_PY" -m pip install --force-reinstall chromadb
 fi
 
-# 4. First-run setup: creates data dirs and prints an initial admin password
-#    the first time (idempotent — does nothing if already set up). Suppress its
+# 4. First-run setup: creates data dirs and asks for the admin account the
+#    first time (idempotent: it does nothing if already set up). It exits 1 when
+#    there is no usable admin account, and this script then stops. Suppress its
 #    manual run hint — we launch the server ourselves just below.
 echo "▶ Preparing Odysseus…"
 ODYSSEUS_SKIP_RUN_HINT=1 ./venv/bin/python setup.py

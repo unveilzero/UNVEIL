@@ -22,7 +22,7 @@ TOOL_TAGS = {
     "manage_tasks", "api_call", "ask_teacher", "manage_skills",
     "suggest_document",
     "manage_endpoints", "manage_mcp", "manage_webhooks",
-    "manage_tokens", "manage_documents", "manage_settings",
+    "manage_documents", "manage_settings",
     "manage_notes", "manage_calendar", "resolve_contact", "manage_contact",
     "download_model", "serve_model", "list_served_models", "stop_served_model",
     "tail_serve_output", "list_downloads", "cancel_download", "search_hf_models",

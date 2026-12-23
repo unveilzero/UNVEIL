@@ -17,7 +17,7 @@ from src.llm_core import normalize_model_id
 from src.endpoint_resolver import normalize_base
 from src.context_compactor import maybe_compact, trim_for_context
 from src.model_context import estimate_tokens, get_context_length
-from src.auth_helpers import effective_user
+from src.auth_helpers import get_current_user
 from src.prompt_security import untrusted_context_message
 from src.unveil_guard import guard_message, guard_outside_text, withheld_notice
 from src.attachment_refs import attachment_ref
@@ -461,7 +461,7 @@ def _allowed_models_for_request(request) -> Optional[frozenset[str]]:
     """Return the caller's model allowlist, or ``None`` when unrestricted."""
 
     try:
-        user = effective_user(request)
+        user = get_current_user(request)
     except Exception:
         user = None
     if not user:
@@ -543,7 +543,7 @@ def _enforce_chat_privileges(request, sess) -> None:
     which means unrestricted allowed_models / zero cap -> no-op for them.
     """
     try:
-        user = effective_user(request)
+        user = get_current_user(request)
     except Exception:
         user = None
     if not user:
@@ -950,7 +950,7 @@ def fire_message_event(request, webhook_manager, session_id: str, sess, message:
             "session_id": session_id, "model": sess.model, "message": message[:2000],
         })
     from src.event_bus import fire_event
-    user = effective_user(request)
+    user = get_current_user(request)
     fire_event("message_sent", user)
 
 
@@ -1229,7 +1229,7 @@ async def build_chat_context(
         allow_tool_preprocessing=allow_tool_preprocessing,
     )
     await asyncio.to_thread(_enforce_attachment_guard, message, preprocessed.text_for_context, auto_opened_docs,
-                            owner=effective_user(request), session_id=session_id)
+                            owner=get_current_user(request), session_id=session_id)
 
     # Add user message to history. Nobody/incognito uses a request-local
     # transcript store instead of session history so stale saved chats cannot
@@ -1257,9 +1257,8 @@ async def build_chat_context(
     if persist_user_message and not incognito:
         fire_message_event(request, webhook_manager, session_id, sess, message, compare_mode)
 
-    # Resolve owner-scoped prefs/context. Browser requests keep the cookie user;
-    # bearer-token chat requests use the token owner instead of the "api" sentinel.
-    user = effective_user(request)
+    # Resolve owner-scoped prefs/context.
+    user = get_current_user(request)
     uprefs = load_prefs_for_user(user)
     uploaded_files = build_uploaded_file_manifest(
         att_ids or [],

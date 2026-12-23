@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v1146-pr40-editor-precache';
+const CACHE_NAME = 'odysseus-v1147-pr40-editor-precache';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -96,17 +96,17 @@ const PRECACHE = [
   '/static/js/compare/vote.js?v=20260828resendcaldrag1',
   '/static/js/colorPicker.js?v=20260910eyedropper1',
   '/static/js/panels.js?v=20260909movepicklayer1',
-  '/static/js/theme.js?v=20260911organsrain1',
+  '/static/js/theme.js?v=20261222authgate1',
   '/static/js/censor.js',
-  '/static/js/settings.js?v=20260912writingstyle3',
-  '/static/js/admin.js?v=20260929csssplit',
+  '/static/js/settings.js?v=20261222authgate1',
+  '/static/js/admin.js?v=20261222authgate1',
   '/static/js/chatgptSubscriptionUsage.js',
   '/static/js/init.js?v=20260829chatstyle12',
   '/static/js/unveilShield.js?v=20261113shield2',
   '/static/js/unveilFloor.js?v=20261216floor3',
   '/static/js/unveilFloorConsole.js',
   '/static/js/unveilFloorVillage.js',
-  '/static/js/slashCommands.js?v=20260921chatgptusage1',
+  '/static/js/slashCommands.js?v=20261222authgate1',
   '/static/js/research/jobs.js?v=20260910researcherrorpersist1',
   '/static/js/emailInbox.js?v=20260914aireply4',
   '/static/js/emailLibrary/index.js',
@@ -174,7 +174,7 @@ const PRECACHE = [
   '/static/js/features/notes/application/workflows.js',
   '/static/js/features/notes/infrastructure/http.js',
   '/static/js/features/notes/infrastructure/storage.js',
-  '/static/js/tasks.js?v=20260914taskmodel1',
+  '/static/js/tasks.js?v=20261222authgate1',
   '/static/js/calendar.js?v=20260914emailsource11',
   '/static/js/calendar/utils.js',
   '/static/js/calendar/reminders.js',
@@ -359,8 +359,10 @@ self.addEventListener('install', (e) => {
       // puts so a single 404 can't block the whole install.
       Promise.all(
         [...PRECACHE, ...PANEL_PRECACHE].map(url =>
+          // Without a session '/' answers with a redirect to the login page.
+          // A redirected answer is not the requested file and is not stored.
           fetch(url, { cache: 'reload' })
-            .then(res => res.ok ? cache.put(url, res) : null)
+            .then(res => res.ok && !res.redirected ? cache.put(url, res) : null)
             .catch(() => null)
         )
       )
@@ -377,9 +379,9 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// Offline fallback for /static/ JS/CSS. /static is a public, unauthenticated
-// mount whose bytes do not depend on the request, but CORS adds `Vary: Origin`
-// and module imports send an Origin header that install-time fetches omit, so a
+// Offline fallback for /static/ JS/CSS. /static needs a session, but the bytes
+// of a file do not depend on the request. CORS adds `Vary: Origin` and module
+// imports send an Origin header that install-time fetches omit, so a
 // strict match hides the precached copy. Ignore Vary only for entries in this
 // worker's own cache whose sole Vary header is Origin.
 async function cachedStaticFile(request) {

@@ -2,11 +2,13 @@
 import base64
 import logging
 import os
+from functools import lru_cache
 
 from fastapi import HTTPException
 from fastapi.responses import HTMLResponse
 from starlette.requests import Request
 
+from src.constants import STATIC_DIR
 from src.path_confinement import is_inside
 
 logger = logging.getLogger(__name__)
@@ -29,8 +31,13 @@ def abs_join(base_dir: str, rel: str) -> str:
     """Join paths and return absolute path."""
     return os.path.abspath(os.path.join(base_dir, rel))
 
+@lru_cache(maxsize=1)
+def _touch_icon_data_url() -> str:
+    """The home-screen icon as a data URL. A phone loads this icon without a cookie."""
+    return file_to_data_url(os.path.join(STATIC_DIR, "icons", "icon-192.png"), "image/png")
+
 def serve_html_with_nonce(request: Request, file_path: str) -> HTMLResponse:
-    """Read an app-bundled HTML page and inject the CSP nonce into inline <script> tags.
+    """Read an app-bundled HTML page and fill in its CSP nonce and touch icon.
 
     Callers pass fixed, server-owned template paths (index/login/backgrounds),
     never a client-supplied path. So any read failure here — a missing file
@@ -43,8 +50,10 @@ def serve_html_with_nonce(request: Request, file_path: str) -> HTMLResponse:
     try:
         with open(file_path, "r", encoding="utf-8") as f:
             html = f.read()
+        if "{{APPLE_TOUCH_ICON}}" in html:
+            html = html.replace("{{APPLE_TOUCH_ICON}}", _touch_icon_data_url())
     except OSError:
-        logger.exception("Failed to read page %s", file_path)
+        logger.exception("Failed to build page %s", file_path)
         raise HTTPException(500, "Internal server error")
     nonce = getattr(request.state, "csp_nonce", "")
     html = html.replace("{{CSP_NONCE}}", nonce)

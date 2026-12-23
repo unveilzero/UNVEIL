@@ -1,4 +1,3 @@
-import os
 from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
@@ -12,15 +11,13 @@ from src.generated_images import (
 
 
 class DummyState:
-    def __init__(self, current_user=None, api_token=False, api_token_owner=None):
+    def __init__(self, current_user=None):
         self.current_user = current_user
-        self.api_token = api_token
-        self.api_token_owner = api_token_owner
 
 
-def _make_request(current_user=None, api_token=False, api_token_owner=None):
+def _make_request(current_user=None):
     req = MagicMock(spec=Request)
-    req.state = DummyState(current_user, api_token, api_token_owner)
+    req.state = DummyState(current_user)
     return req
 
 
@@ -57,24 +54,6 @@ async def test_authorized_cookie_session_owner(sample_image):
 
 
 @pytest.mark.asyncio
-async def test_authorized_api_token_owner(sample_image):
-    """API token request matching image owner receives 200."""
-    req = _make_request(current_user="api", api_token=True, api_token_owner="alice")
-    mock_row = MagicMock()
-    mock_row.owner = "alice"
-    mock_row.filename = sample_image
-
-    with patch("src.auth_helpers.auth_disabled", return_value=False), \
-         patch("core.database.SessionLocal") as mock_sl:
-        mock_db = MagicMock()
-        mock_db.query.return_value.filter.return_value.first.return_value = mock_row
-        mock_sl.return_value = mock_db
-
-        resp = await serve_generated_image(sample_image, req)
-        assert resp.status_code == 200
-
-
-@pytest.mark.asyncio
 async def test_cross_user_denial_returns_404(sample_image):
     """Bob attempting to access Alice's image receives 404 (preventing existence leak)."""
     req = _make_request(current_user="bob")
@@ -92,25 +71,6 @@ async def test_cross_user_denial_returns_404(sample_image):
             await serve_generated_image(sample_image, req)
         assert exc_info.value.status_code == 404
         assert exc_info.value.detail == "Image not found"
-
-
-@pytest.mark.asyncio
-async def test_cross_user_api_token_denial_returns_404(sample_image):
-    """Bob's API token attempting to access Alice's image receives 404."""
-    req = _make_request(current_user="api", api_token=True, api_token_owner="bob")
-    mock_row = MagicMock()
-    mock_row.owner = "alice"
-    mock_row.filename = sample_image
-
-    with patch("src.auth_helpers.auth_disabled", return_value=False), \
-         patch("core.database.SessionLocal") as mock_sl:
-        mock_db = MagicMock()
-        mock_db.query.return_value.filter.return_value.first.return_value = mock_row
-        mock_sl.return_value = mock_db
-
-        with pytest.raises(HTTPException) as exc_info:
-            await serve_generated_image(sample_image, req)
-        assert exc_info.value.status_code == 404
 
 
 @pytest.mark.asyncio

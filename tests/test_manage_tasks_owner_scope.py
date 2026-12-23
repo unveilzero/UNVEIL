@@ -43,7 +43,7 @@ def _seed(task_id, owner, *, name=None):
     try:
         db.add(ScheduledTask(
             id=task_id, owner=owner, name=name or task_id, prompt="original",
-            task_type="llm", trigger_type="webhook", status="active",
+            task_type="llm", trigger_type="event", status="active",
             output_target="session",
         ))
         db.commit()

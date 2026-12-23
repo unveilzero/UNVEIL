@@ -286,6 +286,17 @@ def _resolve_task_timezone(db, task) -> str | None:
     return None
 
 
+def next_run_on_resume(db, task) -> datetime:
+    """The next run of a schedule task that is resumed. ValueError without one."""
+    next_run = compute_next_run(
+        task.schedule, task.scheduled_time, task.scheduled_day, task.scheduled_date,
+        cron_expression=task.cron_expression, tz_name=_resolve_task_timezone(db, task),
+    )
+    if next_run is None:
+        raise ValueError("This task has no next run. Edit its schedule, then resume it.")
+    return next_run
+
+
 # Built-in "housekeeping" tasks seeded for every owner, keyed by action.
 # These are the canonical defaults — used both to seed and to revert a
 # built-in task the user has altered. schedule "daily" uses scheduled_time;
@@ -2761,8 +2772,8 @@ class TaskScheduler:
         """Create the personal-assistant CrewMember, its pinned session, and three
         daily check-in ScheduledTasks for this owner — idempotent on is_default_assistant."""
         # Hard-reject synthetic owners. Without this, AuthMiddleware-stamped
-        # values like 'internal-tool' (loopback agent-tool callbacks) or 'api'
-        # (bearer-token integrations) would get a real assistant + 3 daily
+        # values like 'internal-tool' (loopback agent-tool callbacks) or a stored
+        # 'api' owner would get a real assistant + 3 daily
         # check-ins seeded, which then double-fire alongside the human user's
         # check-ins. This was the root cause of the duplicate 'Morning check-in'
         # rows we had to manually clean up.

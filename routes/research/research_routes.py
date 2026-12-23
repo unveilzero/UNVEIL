@@ -163,8 +163,7 @@ def _owned_enabled_endpoint(db, owner, endpoint_id=None):
     llm_headers=), so an UNSCOPED lookup — by the caller-supplied endpoint_id, or
     via the bare first-enabled fallback — would let a research-privileged user
     spend ANOTHER user's API key/quota and reach whatever internal base_url they
-    configured. Mirrors webhook_routes._first_enabled_endpoint and
-    session_routes._owned_endpoint. A null/empty owner is a no-op (single-user /
+    configured. Mirrors session_routes._owned_endpoint. A null/empty owner is a no-op (single-user /
     legacy mode).
     """
     from src.database import ModelEndpoint
@@ -606,8 +605,7 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
                 try:
                     # Owner-scoped first-enabled fallback: the caller's own rows
                     # + legacy null-owner shared rows only — never borrow another
-                    # user's private endpoint/api_key. Same fix as the
-                    # /api/v1/chat fallback (webhook_routes._first_enabled_endpoint).
+                    # user's private endpoint/api_key.
                     ep = _owned_enabled_endpoint(db, user)
                     if ep:
                         resolved = _resolve_endpoint_runtime(ep, owner=user)

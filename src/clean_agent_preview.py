@@ -188,7 +188,7 @@ READ_TOOLS = frozenset({
     'list_served_models', 'list_cached_models', 'list_serve_presets', 'list_downloads',
     'tail_serve_output',
     'extract_text',
-    'manage_endpoints', 'manage_mcp', 'manage_tokens', 'manage_webhooks', 'manage_settings',
+    'manage_endpoints', 'manage_mcp', 'manage_webhooks', 'manage_settings',
     'app_api',
 })
 SAFE_WRITE_TOOLS = frozenset({
@@ -268,7 +268,6 @@ SAFE_ACTIONS = {
     }),
     'manage_endpoints': frozenset({'list'}),
     'manage_mcp': frozenset({'list', 'list_tools'}),
-    'manage_tokens': frozenset({'list'}),
     'manage_webhooks': frozenset({'list'}),
     'manage_settings': frozenset({'list', 'get', 'list_tools'}),
     'manage_email_state': frozenset({'list_blocked'}),
@@ -5625,7 +5624,6 @@ from src.agent_runtime.authority import MISSING_AUTHORITY, with_request_authorit
 async def stream_preview(*, endpoint_url, model, messages, headers, turn_contract,
                          session_id, owner, disabled_tools, tool_policy,
                          history_session=None, external_untrusted_context_seen=False,
-                         delegated_credential=False,
                          active_document=None, active_email=None, workspace=None,
                          client_runtime_context=None, max_tokens=768, max_rounds=8,
                          max_tool_calls=0,
@@ -5665,17 +5663,12 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
             suggestion_only=suggestion_target,
             source_verification=_bound_editor_requests_web_verification(direct_user_text),
         )
-    from src.tool_security import delegated_credential_blocked_tools
-    from src.tool_capabilities import delegated_tool_is_blocked
     disabled_tools = set(disabled_tools or ())
-    if delegated_credential:
-        disabled_tools.update(delegated_credential_blocked_tools())
     hard_disabled = disabled_tools | (set(tool_policy.all_disabled_names()) if tool_policy else set())
     def permitted_schema(schema):
         name = schema['function']['name']
         return (not (tool_policy and tool_policy.block_all_tool_calls)
-                and name not in hard_disabled
-                and not (delegated_credential and delegated_tool_is_blocked(name)))
+                and name not in hard_disabled)
 
     offered = [schema for schema in compact_schemas(turn_contract.schemas(), model=model)
                if permitted_schema(schema)]
@@ -5866,7 +5859,6 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
     initial_length = len(history)
     security = ToolRunSecurityContext(
         external_untrusted_context_seen=bool(external_untrusted_context_seen),
-        delegated_credential=bool(delegated_credential),
         unattended_tools=(
             NATIVE_WORKSPACE_TOOLS if native_workspace_enabled else frozenset()
         ),

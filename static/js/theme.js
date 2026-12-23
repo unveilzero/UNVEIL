@@ -384,13 +384,6 @@ function _updateFavicon(fg) {
     document.head.appendChild(link);
   }
   link.href = href;
-  let apple = document.querySelector("link[rel='apple-touch-icon']");
-  if (!apple) {
-    apple = document.createElement('link');
-    apple.rel = 'apple-touch-icon';
-    document.head.appendChild(apple);
-  }
-  apple.href = href;
 }
 
 // Cache of discovered custom fonts: { "Family Name": [ {file, url, format} ] }

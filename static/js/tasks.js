@@ -141,6 +141,12 @@ function _setTaskCardsDeleting(ids, active) {
   }
 }
 
+// The server's own reason for a refused request, or `fallback` when it sent none.
+async function _errorDetail(res, fallback) {
+  const data = await res.json().catch(() => null);
+  return data?.detail || fallback;
+}
+
 async function _pauseTask(id) {
   const res = await fetch(`${API_BASE}/api/tasks/${id}/pause`, {
     method: 'POST', credentials: 'same-origin',
@@ -152,7 +158,7 @@ async function _resumeTask(id) {
   const res = await fetch(`${API_BASE}/api/tasks/${id}/resume`, {
     method: 'POST', credentials: 'same-origin',
   });
-  if (!res.ok) throw new Error('Failed to resume task');
+  if (!res.ok) throw new Error(await _errorDetail(res, `Failed to resume task (${res.status})`));
 }
 
 async function _runNow(id, force = false) {
@@ -160,16 +166,9 @@ async function _runNow(id, force = false) {
     method: 'POST', credentials: 'same-origin',
   });
   if (!res.ok) {
-    // Surface the backend's actual reason — 409 means "already running",
-    // 404 task missing, etc. Previously every error rendered as the same
-    // generic "Failed to trigger task", which hid the cause.
-    let msg = `Failed to trigger task (${res.status})`;
-    try {
-      const data = await res.json();
-      if (data && data.detail) msg = data.detail;
-    } catch (_) {}
-    if (res.status === 409) msg = 'Task is already running';
-    throw new Error(msg);
+    throw new Error(res.status === 409
+      ? 'Task is already running'
+      : await _errorDetail(res, `Failed to trigger task (${res.status})`));
   }
 }
 
@@ -360,7 +359,6 @@ function _scheduleLabel(task) {
     const n = task.trigger_count || 1;
     return `Every ${n} ${evtName}${n > 1 ? 's' : ''}`;
   }
-  if (tt === 'webhook') return 'Webhook';
   const t = task.scheduled_time || '00:00';
   if (task.schedule === 'cron') return `Cron: ${task.cron_expression || '?'}`;
   if (task.schedule === 'once') {
@@ -1240,7 +1238,6 @@ const _TASK_PRESETS = [
   { label: 'Research on event',     desc: 'Run deep research after app events',           taskType: 'research', triggerType: 'event' },
   { label: 'Action on schedule',    desc: 'Run tidy/cleanup on a timer',                  taskType: 'action',   triggerType: 'schedule' },
   { label: 'Action on event',       desc: 'Run tidy/cleanup every N sessions or messages', taskType: 'action', triggerType: 'event' },
-  { label: 'Webhook triggered',     desc: 'Trigger via external HTTP call',               taskType: 'llm',      triggerType: 'webhook' },
 ];
 
 // Icon for each preset, keyed off task/trigger type (24x24 stroke SVG).
@@ -1248,7 +1245,6 @@ function _presetIcon(p) {
   const wrap = (inner) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.4;flex-shrink:0;">${inner}</svg>`;
   if (p.taskType === 'research') return wrap('<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>');
   if (p.taskType === 'action') return wrap('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10z"/>'); // sparkle
-  if (p.triggerType === 'webhook') return wrap('<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 0 1 0 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/>'); // link
   if (p.triggerType === 'event') return wrap('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'); // activity pulse
   return wrap('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'); // clock (scheduled prompt)
 }
@@ -1334,7 +1330,6 @@ function _showForm(existing, initTaskType, initTriggerType) {
       <div class="task-form-toggle" id="task-form-trigger-toggle">
         <button class="task-toggle-btn ${curTriggerType === 'schedule' ? 'active' : ''}" data-val="schedule" style="position:relative;top:-4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>Schedule</button>
         <button class="task-toggle-btn ${curTriggerType === 'event' ? 'active' : ''}" data-val="event" style="position:relative;top:-4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px;"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>Event</button>
-        <button class="task-toggle-btn ${curTriggerType === 'webhook' ? 'active' : ''}" data-val="webhook" style="position:relative;top:-4px;"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px;"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>Webhook</button>
       </div>
 
       <div id="task-form-trigger-opts"></div>
@@ -1583,24 +1578,6 @@ function _showForm(existing, initTaskType, initTriggerType) {
           sel.appendChild(opt);
         }
       });
-    } else if (triggerType === 'webhook') {
-      if (existing?.webhook_token) {
-        const url = `${API_BASE}/api/tasks/${existing.id}/webhook/${existing.webhook_token}`;
-        triggerOpts.innerHTML = `
-          <label class="task-form-label">Webhook URL</label>
-          <div style="display:flex;gap:4px;align-items:center;">
-            <input type="text" class="task-form-input" value="${url}" readonly style="flex:1;font-size:11px;opacity:0.8;" id="task-form-webhook-url" />
-            <button class="task-btn" id="task-form-webhook-copy" style="white-space:nowrap;">Copy</button>
-          </div>
-          <div style="font-size:10px;opacity:0.4;margin-top:4px;">POST this URL from any external service to trigger the task. No auth needed.</div>
-        `;
-        document.getElementById('task-form-webhook-copy')?.addEventListener('click', () => {
-          navigator.clipboard.writeText(url);
-          if (uiModule) uiModule.showToast('Copied');
-        });
-      } else {
-        triggerOpts.innerHTML = '<div style="font-size:11px;opacity:0.5;margin-top:4px;">Webhook URL will be generated when the task is saved.</div>';
-      }
     }
   }
 
@@ -1870,7 +1847,6 @@ function _showForm(existing, initTaskType, initTriggerType) {
       payload.trigger_event = evSel.value;
       payload.trigger_count = parseInt(countInput?.value || '5', 10);
     }
-    // webhook: no extra fields needed, token is auto-generated server-side
 
     try {
       // Edit only when we have a real existing task (has an id). A draft
@@ -2062,7 +2038,7 @@ async function _doToggleAll() {
       else await _resumeTask(t.id);
       ok++;
     } catch (e) {
-      fails.push(t.name || t.id);
+      fails.push(`${t.name || t.id} (${e.message})`);
     }
   }
   if (uiModule) {

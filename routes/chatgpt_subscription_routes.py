@@ -21,7 +21,7 @@ from routes.device_flow import (
     PendingDeviceFlowStore,
     create_device_flow_router,
 )
-from src.auth_helpers import effective_user, get_current_user
+from src.auth_helpers import get_current_user
 from src import chatgpt_subscription
 
 logger = logging.getLogger(__name__)
@@ -228,7 +228,7 @@ def _form_value(form, key: str) -> str:
 
 
 def _start_device_flow(request: Request, form) -> DeviceFlowStart:
-    owner = effective_user(request) or None
+    owner = get_current_user(request) or None
     try:
         label = chatgpt_subscription.normalize_account_label(_form_value(form, "label"))
     except ValueError as exc:
@@ -313,7 +313,7 @@ def _start_device_flow(request: Request, form) -> DeviceFlowStart:
 def _poll_device_flow(request: Request, pending: Dict) -> DeviceFlowPoll:
     # The poller must be the same user who started the flow: a poll id is not
     # a bearer for provisioning into someone else's account list.
-    current_owner = effective_user(request) or None
+    current_owner = get_current_user(request) or None
     if (pending.get("owner") or None) != current_owner:
         raise HTTPException(403, "This sign-in belongs to another user")
     if pending.get("reconnect_auth_id"):
@@ -393,7 +393,7 @@ def usage_error_payload(exc: chatgpt_subscription.ChatGPTUsageUnavailable) -> Di
 def _load_owned_account(request: Request, auth_id: str):
     """Admin gate + owner scope for account-level operations."""
     require_admin(request)
-    owner = effective_user(request) or get_current_user(request) or None
+    owner = get_current_user(request) or None
     db = SessionLocal()
     try:
         auth = chatgpt_subscription.find_owned_auth_session(db, auth_id, owner)
@@ -417,7 +417,7 @@ def setup_chatgpt_subscription_routes():
     @router.get("/accounts")
     def list_accounts(request: Request):
         require_admin(request)
-        owner = effective_user(request) or get_current_user(request) or None
+        owner = get_current_user(request) or None
         db = SessionLocal()
         try:
             return [

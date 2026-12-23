@@ -115,7 +115,6 @@ _COMMON_TOOL_NAMES = {
     "manage_settings",
     "manage_skills",
     "manage_tasks",
-    "manage_tokens",
     "manage_webhooks",
     "mark_email_read",
     "pipeline",

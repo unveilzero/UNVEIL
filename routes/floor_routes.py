@@ -13,7 +13,7 @@ from core.database import ScheduledTask, SessionLocal
 from routes.task.task_routes import _display_task_name
 from src import agent_runs
 from src.agent_trace import _native_sse_payload
-from src.auth_helpers import effective_user, owner_filter, require_user
+from src.auth_helpers import get_current_user, owner_filter, require_user
 from src.tool_approvals import tool_approval_store
 from src.tool_capabilities import ResultIntegrity, capabilities_for_tool
 from src.unveil_guard import get_guard
@@ -98,7 +98,7 @@ def setup_floor_routes(session_manager) -> APIRouter:
     @router.get("/status")
     def status(request: Request):
         require_user(request)
-        owner = effective_user(request)
+        owner = get_current_user(request)
         now = time.time()
         sessions = session_manager.get_sessions_for_user(owner)
         stops = _recent_stops(owner, now)

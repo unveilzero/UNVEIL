@@ -1,6 +1,6 @@
 """Registry wiring for the config/integration admin tools (#3629).
 
-manage_endpoints/mcp/webhooks/tokens/settings moved from tool_implementations
+manage_endpoints/mcp/webhooks/settings moved from tool_implementations
 into agent_tools.admin_tools. These pin the registration + the single
 owner-threading adapter factory, without touching the DB (the do_* impls
 themselves are exercised by their own suites).
@@ -11,10 +11,10 @@ from src.agent_tools import TOOL_HANDLERS
 from src.agent_tools.admin_tools import (
     ADMIN_TOOL_HANDLERS, _owner_adapter,
     do_manage_endpoints, do_manage_mcp, do_manage_webhooks,
-    do_manage_tokens, do_manage_settings,
+    do_manage_settings,
 )
 
-_NAMES = ["manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens", "manage_settings"]
+_NAMES = ["manage_endpoints", "manage_mcp", "manage_webhooks", "manage_settings"]
 
 
 def test_all_registered_in_tool_handlers():
@@ -28,7 +28,7 @@ def test_re_exported_from_agent_tools():
     # keep working after the move.
     from src.agent_tools import (  # noqa: F401
         do_manage_endpoints, do_manage_mcp, do_manage_webhooks,
-        do_manage_tokens, do_manage_settings,
+        do_manage_settings,
     )
 
 

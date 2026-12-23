@@ -5,7 +5,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from core.middleware import require_admin
-from src.auth_helpers import require_authenticated_request, require_user
+from src.auth_helpers import require_user
 from src.unveil_guard import get_guard
 from src.unveil_guard.watch import get_watch
 
@@ -15,7 +15,7 @@ def setup_unveil_security_routes() -> APIRouter:
 
     @router.get("/status")
     async def status(request: Request):
-        owner = require_authenticated_request(request)
+        owner = require_user(request)
         report = get_guard().status()
         # Administrators see every decision; other users only their own.
         try:

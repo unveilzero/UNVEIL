@@ -35,7 +35,7 @@ def test_task_parse_resolves_with_owner_scope():
 
 def test_history_compact_resolves_with_owner_scope():
     body = _function_source("routes/history/history_routes.py", "compact_session")
-    assert "owner = effective_user(request)" in body
+    assert "owner = get_current_user(request)" in body
     tree = ast.parse(body)
     calls = [
         node for node in ast.walk(tree)

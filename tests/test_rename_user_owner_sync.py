@@ -79,7 +79,6 @@ def _request(
     personal_docs_manager=None,
 ):
     state = SimpleNamespace(
-        invalidate_token_cache=lambda: None,
         session_manager=session_manager,
         research_handler=research_handler,
         upload_handler=upload_handler,
@@ -200,7 +199,7 @@ def test_rename_no_session_manager_does_not_crash(rename_endpoint):
     # app.state without a session_manager must not raise.
     req = SimpleNamespace(
         cookies={"odysseus_session": "t"},
-        app=SimpleNamespace(state=SimpleNamespace(invalidate_token_cache=lambda: None)),
+        app=SimpleNamespace(state=SimpleNamespace()),
         state=SimpleNamespace(current_user="admin"),
     )
     res = asyncio.run(endpoint("alice", SimpleNamespace(username="alice2"), req))

@@ -94,7 +94,7 @@ def registered_db(tmp_path, monkeypatch):
                 ))
             db.add(database.ScheduledTask(
                 id="task", owner="alice", name="Existing task", prompt="Work",
-                task_type="llm", trigger_type="webhook", status="active",
+                task_type="llm", trigger_type="event", status="active",
                 endpoint_url=LOCAL,
             ))
             db.add(database.CrewMember(
@@ -203,7 +203,8 @@ async def test_task_create_rejects_unregistered_url_before_persistence(registere
     create = _route(task_routes.setup_task_routes(MagicMock()), "POST", "/api/tasks")
     with pytest.raises(HTTPException) as exc:
         await create(_request(), task_routes.TaskCreate(
-            name="Rejected", prompt="Work", trigger_type="webhook", endpoint_url=url,
+            name="Rejected", prompt="Work", trigger_type="event",
+            trigger_event="session_created", trigger_count=1, endpoint_url=url,
         ))
     assert exc.value.status_code == 400
     with registered_db() as db:
@@ -229,7 +230,8 @@ async def test_task_create_and_update_store_registered_canonical_url(registered_
     create = _route(router, "POST", "/api/tasks")
     update = _route(router, "PUT", "/api/tasks/{task_id}")
     result = await create(_request(), task_routes.TaskCreate(
-        name="Accepted", prompt="Work", trigger_type="webhook",
+        name="Accepted", prompt="Work", trigger_type="event",
+        trigger_event="session_created", trigger_count=1,
         endpoint_url="HTTP://LOCALHOST:1234/v1/chat/completions/",
     ))
     assert result["endpoint_url"] == LOCAL
@@ -254,7 +256,8 @@ async def test_task_create_and_edit_accept_catalog_chat_urls(registered_db, endp
     create = _route(router, "POST", "/api/tasks")
     update = _route(router, "PUT", "/api/tasks/{task_id}")
     result = await create(_request(), task_routes.TaskCreate(
-        name="Accepted", prompt="Work", trigger_type="webhook", endpoint_url=url,
+        name="Accepted", prompt="Work", trigger_type="event",
+        trigger_event="session_created", trigger_count=1, endpoint_url=url,
     ))
     assert result["endpoint_url"] == base
     assert (await update(_request(), "task", task_routes.TaskUpdate(endpoint_url=url)))["endpoint_url"] == base
@@ -269,7 +272,8 @@ async def test_task_empty_override_still_restores_default(registered_db):
     create = _route(router, "POST", "/api/tasks")
     update = _route(router, "PUT", "/api/tasks/{task_id}")
     result = await create(_request(), task_routes.TaskCreate(
-        name="Default", prompt="Work", trigger_type="webhook", endpoint_url="",
+        name="Default", prompt="Work", trigger_type="event",
+        trigger_event="session_created", trigger_count=1, endpoint_url="",
     ))
     assert result["endpoint_url"] is None
     assert (await update(_request(), "task", task_routes.TaskUpdate(endpoint_url="")))["endpoint_url"] is None

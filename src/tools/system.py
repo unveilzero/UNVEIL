@@ -2,7 +2,7 @@
 
 Extracted from tool_implementations.py as part of slice 1 (#4082/#4071).
 Holds the skills/tasks tools plus the generic API bridges (api_call, app_api).
-The admin manage_* tools (endpoints, mcp, webhooks, tokens, settings) live in
+The admin manage_* tools (endpoints, mcp, webhooks, settings) live in
 ``src.agent_tools.admin_tools`` after the upstream registry migration (#3629);
 ``src.tool_implementations`` re-exports both sets for backward compatibility.
 """
@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, get_args
 
 from src.tools._common import _parse_tool_args
 
@@ -347,11 +347,20 @@ def _admin_task_action_denied(owner: Optional[str], task_type: Optional[str], ac
     return None
 
 
+def _task_trigger_refused(trigger_type: Any) -> Optional[Dict]:
+    """The error for a trigger type that no scheduler runs, or None."""
+    from src.task_action_policy import TaskTriggerType
+    allowed = get_args(TaskTriggerType)
+    if trigger_type in allowed:
+        return None
+    return {"error": f"trigger_type must be one of: {', '.join(allowed)}", "exit_code": 1}
+
+
 async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
     """Handle manage_tasks tool calls: CRUD on scheduled tasks."""
     import uuid as _uuid
     from core.database import SessionLocal, ScheduledTask
-    from src.task_scheduler import compute_next_run
+    from src.task_scheduler import compute_next_run, next_run_on_resume
 
     try:
         args = _parse_tool_args(content)
@@ -478,8 +487,11 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
         elif action == "create":
             args = _task_structured_schedule(args)
             task_type = args.get("task_type", "llm")
-            trigger_type = args.get("trigger_type", "schedule")
+            trigger_type = args.get("trigger_type") or "schedule"
 
+            refused = _task_trigger_refused(trigger_type)
+            if refused:
+                return refused
             if task_type in ("llm", "research") and not args.get("prompt"):
                 return {"error": "Prompt is required for llm/research tasks", "exit_code": 1}
             if task_type == "action" and not args.get("action_name"):
@@ -598,6 +610,9 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
                 task.request_authority_json = seal_task_authority(
                     task.prompt, task.task_type, task.action, owner=owner)
             if args.get("trigger_type") is not None:
+                refused = _task_trigger_refused(args["trigger_type"])
+                if refused:
+                    return refused
                 task.trigger_type = args["trigger_type"]
                 changed.append("trigger_type")
             if args.get("trigger_event") is not None:
@@ -662,15 +677,7 @@ async def do_manage_tasks(content: str, owner: Optional[str] = None) -> Dict:
                     return denied
                 task.status = "active"
                 if (task.trigger_type or "schedule") == "schedule":
-                    task.next_run = compute_next_run(
-                        task.schedule, task.scheduled_time, task.scheduled_day,
-                        task.scheduled_date,
-                        cron_expression=task.cron_expression,
-                    )
-                    if task.schedule == "once" and task.next_run is None:
-                        raise ValueError("A future scheduled_date is required to resume this one-off task")
-                    if task.schedule == "cron" and task.next_run is None:
-                        raise ValueError("A valid cron_expression is required to resume this task")
+                    task.next_run = next_run_on_resume(db, task)
             db.commit()
             return {"response": f"Task '{task.name}' {action}d", "exit_code": 0}
 
@@ -759,7 +766,6 @@ async def do_api_call(content: str) -> Dict:
 _APP_API_BLOCKLIST_PREFIXES = (
     "/api/auth",           # login/logout/password
     "/api/users",          # user CRUD (bare /api/users list+create+delete must also block)
-    "/api/tokens",         # api token mgmt (bare /api/tokens list+create must also block)
     "/api/admin",          # admin one-shots (wipe etc.)
     "/api/shell",          # host shell execution must stay behind named command tooling
     "/api/backup/restore", # destructive restore

@@ -61,19 +61,6 @@ def test_expand_scopes_model_resolution_to_cookie_user(monkeypatch):
     assert result == {"success": True, "prompt": "expanded prompt"}
 
 
-def test_expand_attributes_bearer_token_to_its_owner(monkeypatch):
-    # effective_user (not get_current_user) resolves a bearer ody_ caller to the
-    # token's real owner instead of the sandbox "api" pseudo-user.
-    seen = _patch_model_pipeline(monkeypatch)
-    endpoint = _expand_endpoint()
-
-    req = _FakeRequest({"name": "Pirate", "model": ""},
-                       current_user="api", api_token=True, api_token_owner="bob")
-    asyncio.run(endpoint(req))
-
-    assert seen["owner"] == "bob"
-
-
 def test_expand_short_circuits_without_input(monkeypatch):
     seen = _patch_model_pipeline(monkeypatch)
     endpoint = _expand_endpoint()

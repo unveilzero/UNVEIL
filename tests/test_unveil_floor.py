@@ -62,7 +62,6 @@ def floor(monkeypatch, tmp_path):
     @api.middleware("http")
     async def login(request: Request, call_next):
         request.state.current_user = request.headers.get("x-test-user") or None
-        request.state.api_token = False
         return await call_next(request)
 
     api.include_router(floor_routes.setup_floor_routes(manager))

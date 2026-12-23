@@ -58,8 +58,7 @@ from core.platform_compat import (
 
 
 def _require_admin(request: Request):
-    """Reject non-admin callers. Shell exec is admin-only — never expose to
-    regular users; that's RCE-after-signup."""
+    """Reject non-admin callers. Shell execution is for administrators only."""
     # Tool authentication is never human administration. Operator-disabled
     # login has a separate direct-local transport contract below; it supplies
     # no resource grant to model producers.
@@ -76,9 +75,7 @@ def _require_admin(request: Request):
     if not auth_manager:
         raise HTTPException(403, "Native process control requires authenticated administration")
     user = getattr(request.state, "current_user", None)
-    if not user or user == "api":
-        raise HTTPException(403, "Admin only")
-    if not auth_manager.is_admin(user):
+    if not user or not auth_manager.is_admin(user):
         raise HTTPException(403, "Admin only")
 
 

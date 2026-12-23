@@ -15,7 +15,6 @@ from core.database import (  # explicit re-exports for IDE/type-checker visibili
     ModelEndpoint,
     McpServer,
     Comparison,
-    ApiToken,
     Signature,
     Webhook,
     UserTool,

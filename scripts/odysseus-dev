@@ -18,8 +18,7 @@ This tool is the sibling that owns isolation instead:
     `.odysseus-dev/`, so a dev boot leaves `data/` — what a normal launch
     of this checkout owns — untouched;
   - readiness is `/api/ready` (database, writable data dir, storage
-    metadata), never a TCP accept and never `/api/health`, which is
-    liveness only;
+    metadata), never just an open port;
   - the app runs detached with durable logs and a recorded stop handle,
     so closing the terminal does not decide the instance's lifetime.
 
@@ -82,17 +81,14 @@ RESERVED_PORTS = {
 }
 
 READY_PATH = "/api/ready"
-HEALTH_PATH = "/api/health"
 LOGIN_PATH = "/api/auth/login"
 SESSION_COOKIE = "odysseus_session"
 DEFAULT_READY_TIMEOUT = 180
 STOP_GRACE_SECONDS = 10
 
-# `/api/ready` is not in app.py's AUTH_EXEMPT_EXACT set, so readiness is
-# only observable with a session. The launcher therefore owns the dev
-# admin account: it generates the password once, hands it to setup.py,
-# keeps it here, and prints it — otherwise a generated password scrolls
-# past on first boot and the instance is unusable afterwards.
+# `/api/ready` needs a login. The launcher therefore owns the dev admin
+# account: it generates the password once, hands it to setup.py, keeps it
+# here, and prints it.
 CREDENTIALS_FILE_NAME = "admin.json"
 VENV_FILE_NAME = "venv-path"
 DEV_ADMIN_USER = "admin"
@@ -381,10 +377,9 @@ def login(port, account):
 def probe_ready(port, cookie=None, timeout=5.0):
     """GET /api/ready once. Returns (ready, payload).
 
-    /api/health only proves the process is alive. /api/ready is the one
-    that checks the database, a writable data dir and storage metadata,
-    and it answers 503 until all three hold — which is why a TCP accept
-    is not what this tool waits for.
+    It checks the database, a writable data dir and storage metadata, and it
+    answers 503 until all three hold. An open port says only that the
+    process accepts connections, so it is not what this tool waits for.
     """
     status, body, _ = http_json(port, READY_PATH, cookie=cookie, timeout=timeout)
     body = dict(body or {})
@@ -393,7 +388,7 @@ def probe_ready(port, cookie=None, timeout=5.0):
 
 
 def wait_ready(port, process, timeout, log_path, account):
-    """Wait for liveness, authenticate, then wait for real readiness."""
+    """Wait for the open port, log in, then wait for real readiness."""
     deadline = time.monotonic() + timeout
 
     def alive():
@@ -405,7 +400,7 @@ def wait_ready(port, process, timeout, log_path, account):
 
     while time.monotonic() < deadline:
         alive()
-        if http_json(port, HEALTH_PATH, timeout=2.0)[0] == 200:
+        if port_bound(port):
             break
         time.sleep(1)
 
@@ -617,7 +612,6 @@ def boot_environment(account, ports, chroma_port, data_dir):
         "ODYSSEUS_TEST_STATIC_PORT": str(ports["test_static"]),
         "ODYSSEUS_NO_OPEN": "1",
         "ODYSSEUS_SKIP_RUN_HINT": "1",
-        "ODYSSEUS_SKIP_ADMIN_PROMPT": "1",
     })
     return env
 

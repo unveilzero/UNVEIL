@@ -20,11 +20,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.tool_security import (
-    NON_ADMIN_BLOCKED_TOOLS,
-    blocked_tools_for_owner,
-    delegated_credential_blocked_tools,
-)
+from src.tool_security import NON_ADMIN_BLOCKED_TOOLS, blocked_tools_for_owner
 from src.tool_execution import _ADMIN_TOOLS
 from src.agent_runtime.authority import OperationGrant, RequestAuthority
 
@@ -70,12 +66,11 @@ def test_readonly_cookbook_tools_are_in_every_admin_gate():
         assert tool in prompt_admin_tools, tool
 
 
-def test_readonly_cookbook_tools_hidden_from_non_admin_and_bearer_runs(monkeypatch):
+def test_readonly_cookbook_tools_hidden_from_non_admin_runs(monkeypatch):
     _install_core_auth_stub(monkeypatch, is_admin=False)
     hidden = blocked_tools_for_owner("regular-user")
     for tool in READONLY_COOKBOOK_TOOLS:
         assert tool in hidden, tool
-        assert tool in delegated_credential_blocked_tools(), tool
 
 
 def test_admin_owner_keeps_readonly_cookbook_tools(monkeypatch):

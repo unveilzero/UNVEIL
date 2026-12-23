@@ -60,7 +60,6 @@ from src.settings import get_setting
 from src.prompt_security import untrusted_context_message
 from src.tool_security import (
     blocked_tools_for_owner,
-    delegated_credential_blocked_tools,
     email_tool_policy_names,
     plan_mode_disabled_tools,
 )
@@ -856,7 +855,6 @@ _QWEN38_ROUTER_KEYWORD_TOOLS = (
     (("setting", "settings", "preference", "preferences", "disabled tool", "disabled tools", "enable", "disable", "turn on", "turn off", "back on"), {"manage_settings"}),
     (("endpoint", "endpoints", "provider", "providers"), {"manage_endpoints"}),
     (("mcp", "mcp server", "mcp servers"), {"manage_mcp"}),
-    (("api token", "api tokens", "token", "tokens"), {"manage_tokens"}),
     (("webhook", "webhooks"), {"manage_webhooks", "manage_settings"}),
     (("fix", "debug", "edit", "change", "implement", "failing", "bug", "test"),
      {"read_file", "edit_file", "write_file", "apply_patch", "host_shell"}),
@@ -2750,9 +2748,7 @@ def _parse_qwen_explicit_admin_request(text: str) -> Optional[tuple[str, str]]:
         value,
         flags=re.IGNORECASE,
     )
-    # URLs are data, not user intent. In particular, unsubscribe URLs often
-    # contain `token=...`; leaving them in this text makes the compact router
-    # incorrectly preempt `manage_tokens` for an unrelated browser workflow.
+    # URLs are data, not user intent.
     q = re.sub(r"https?://\S+", " ", positive_value, flags=re.IGNORECASE).lower()
     if pipeline_request := _parse_explicit_pipeline_request(positive_value):
         return pipeline_request
@@ -2838,8 +2834,6 @@ def _parse_qwen_explicit_admin_request(text: str) -> Optional[tuple[str, str]]:
         return "manage_settings", json.dumps({"action": "list_tools"})
     if re.search(r"\b(?:disable|turn\s+off)\b.{0,40}\b(?:image\s+generation|images?|generate_image)\b", q):
         return "manage_settings", json.dumps({"action": "disable_tool", "tool": "images"})
-    if listish and re.search(r"\bapi\s+tokens?\b|\btokens?\b", q):
-        return "manage_tokens", json.dumps({"action": "list"})
     if listish and re.search(r"\bwebhooks?\b", q):
         return "manage_webhooks", json.dumps({"action": "list"})
     if listish and re.search(r"\bmcp(?:\s+servers?)?\b", q):
@@ -3227,9 +3221,6 @@ def _summary_for_preemptive_admin_session_tool(tool_name: str, content: str, res
         if "Disabled images" in text:
             return "Image generation is now disabled."
         return text or "Settings updated."
-    if tool_name == "manage_tokens":
-        text = re.sub(r"^AI:\s*", "", str(output or "").strip())
-        return text or "Listed API tokens by name and prefix only."
     if tool_name == "manage_webhooks":
         text = re.sub(r"^AI:\s*", "", str(output or "").strip())
         return text or "Listed webhook integrations."
@@ -7153,7 +7144,7 @@ _DOMAIN_TOOL_MAP = {
     "ui": {"ui_control"},
     "sessions": {"create_session", "list_sessions", "manage_session", "send_to_session", "search_chats"},
     "files": {"bash", "python", "read_file", "write_file", "edit_file", "apply_patch", "todowrite", "grep", "glob", "ls", "get_workspace", "manage_bg_jobs"},
-    "settings": {"manage_settings", "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens", "app_api"},
+    "settings": {"manage_settings", "manage_endpoints", "manage_mcp", "manage_webhooks", "app_api"},
     "contacts": {"resolve_contact", "manage_contact"},
     "integrations": {"api_call"},
 }
@@ -8056,7 +8047,6 @@ Generate an image. Line 1 = description, line 2 = model name, line 3 = WxH (e.g.
     "manage_endpoints": "- ```manage_endpoints``` — Add, remove, or configure AI model API endpoints. Args (JSON): {\"action\": \"list|add|delete|enable|disable\", ...}. Use when user wants to add a new AI provider.",
     "manage_mcp": "- ```manage_mcp``` — Manage MCP (Model Context Protocol) tool servers — external tools that extend your capabilities. Args (JSON): {\"action\": \"list|add|delete|reconnect|list_tools\", ...}",
     "manage_webhooks": "- ```manage_webhooks``` — Configure outgoing webhooks (HTTP notifications on events like chat completion). Args (JSON): {\"action\": \"list|add|delete|enable|disable\", ...}",
-    "manage_tokens": "- ```manage_tokens``` — Generate or revoke API access tokens for external integrations. Args (JSON): {\"action\": \"list|create|delete\", ...}",
     "manage_documents": "- ```manage_documents``` — List, read/open, delete, or tidy documents in the editor panel. Args (JSON): {\"action\": \"list|read|delete|tidy\", ...}. `list` returns rows like `[Title](#document-<id>) — lang, size, updated 5m ago` sorted MOST-RECENT FIRST; the user clicks the anchor to open. `read` (aliases: view/open/get) takes `document_id` and returns the content. When the user asks \"open/show/read my notes\" or \"what documents do I have\", use this — do NOT shell out, do NOT curl.",
     "manage_research": "- ```manage_research``` — List, read/open, or delete saved DEEP RESEARCH results from the Library. Args (JSON): {\"action\": \"list|read|delete\", \"id\": \"<id>\", \"search\": \"...\"}. `list` returns rows like `[query](#research-<id>) — N sources` MOST-RECENT FIRST; the user clicks to open. `read` (aliases: open/view/get) takes `id` and returns the report text + sources. Use when the user says \"open/read/find/delete my research\" or \"that report\". This IS how you read a finished report: when the user refers to a just-completed deep-research job (\"check it out\", \"read that report\", \"summarize the research\") WITHOUT giving an id, call `manage_research` with `action:list` to get the most-recent id, then `action:read` with that id, and answer from the returned text. Do NOT `web_fetch`/`app_api` the `/api/research/report/{id}` URL — that endpoint renders HTML for the browser, not clean text — and do NOT start a fresh `web_search`/`trigger_research` just to read an existing report. To START new research, use trigger_research instead.",
     "manage_settings": "- ```manage_settings``` — View/change the REAL app settings (same ones the Settings panel writes) AND turn tools on/off. Change a setting: `{\"action\":\"set\",\"key\":\"...\",\"value\":\"...\"}` — keys accept friendly aliases, e.g. voice→tts_voice, \"search engine\"→search_provider, \"default model\"→default_model, \"teacher model\"→teacher_model, \"task/background model\"→task_model, \"image quality\"→image_quality, \"reminder channel\"→reminder_channel (browser|email|ntfy), \"agent timeout\"/\"max tool calls\"/\"token budget\". Read: `{\"action\":\"get\",\"key\":\"...\"}`; see all: `{\"action\":\"list\"}`; reset one: `{\"action\":\"reset\",\"key\":\"...\"}`. Use this when the user asks to change ANY preference instead of making them open Settings. Secrets/API keys are read-only (tell them to set those in the panel). Tool toggles: `{\"action\":\"disable_tool\",\"tool\":\"shell\"}` (aliases: shell/search/browser/documents/memory/skills/images/tasks/notes/calendar/email), list disabled: `{\"action\":\"list_tools\"}`. You cannot re-enable a disabled tool: that is done by the user in Settings > Agent Tools.",
@@ -8164,7 +8154,7 @@ Body for POST/PUT/PATCH goes in `body` (object). Query params in `query` (object
 
 **When to prefer named tools over app_api:** if a named wrapper exists (list_email_accounts, list_emails, read_email, scan_email_unsubscribes, manage_calendar, manage_notes, list_served_models, etc.) USE IT — it has nicer output formatting and clearer schema. Reach for `app_api` only when there's no wrapper for what you need.
 
-Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/tokens/, /api/admin/, /api/shell/, /api/backup/restore, /api/email/accounts, POST /api/cookbook/packages/install, POST /api/cookbook/rebuild-engine, POST /api/cookbook/kill-pid.""",
+Blocked paths/routes (refused for safety): /api/auth/, /api/users/, /api/admin/, /api/shell/, /api/backup/restore, /api/email/accounts, POST /api/cookbook/packages/install, POST /api/cookbook/rebuild-engine, POST /api/cookbook/kill-pid.""",
 }
 
 def get_builtin_overrides() -> dict:
@@ -8298,7 +8288,7 @@ _MCP_KEYWORDS = frozenset(["mcp", "browse", "browser", "website", "calendar", "e
                            "gmail", "screenshot", "navigate", "click", "miniflux", "rss", "feed"])
 _ADMIN_SCHEMA_NAMES = frozenset([
     "manage_session", "manage_skills", "manage_tasks",
-    "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens",
+    "manage_endpoints", "manage_mcp", "manage_webhooks",
     "create_session", "list_sessions", "send_to_session", "pipeline",
     "ask_teacher", "list_models", "search_chats",
 ])
@@ -8552,7 +8542,7 @@ _ADMIN_KEYWORDS = [
     "session", "sessions", "chat", "chats", "conversation", "conversations",
     "delete", "fork", "truncate",
     "archive", "rename", "endpoint", "endpoints", "api key",
-    "webhook", "webhooks", "token", "tokens", "mcp", "server", "skill", "skills",
+    "webhook", "webhooks", "token budget", "mcp", "server", "skill", "skills",
     "task", "tasks", "schedule", "cron", "setting", "settings", "preference",
     "configure", "config", "setup", "manage", "admin", "pipeline", "second opinion",
     "list models", "switch model", "change model", "theme", "create theme",
@@ -11022,7 +11012,7 @@ def _classify_agent_request(messages: List[Dict], last_user: str) -> Dict[str, o
             or has(r"\bjobs?\b.{0,16}\b(output|status|done|finished|running)\b")):
         domains.add("files")
     if (
-        has(r"\b(endpoint|api token|mcp|webhook)\b")
+        has(r"\b(endpoint|mcp|webhook)\b")
         or _looks_like_explicit_app_settings_request(retrieval_query)
     ):
         domains.add("settings")
@@ -15229,7 +15219,7 @@ def _build_system_prompt(
 
 _ADMIN_TOOLS = {
     "manage_session", "manage_skills", "manage_tasks",
-    "manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens",
+    "manage_endpoints", "manage_mcp", "manage_webhooks",
     "manage_documents", "manage_settings", "create_session", "list_sessions",
     "send_to_session", "search_chats", "pipeline", "ask_teacher", "list_models",
     "list_cached_models", "list_downloads", "list_cookbook_servers",
@@ -21270,7 +21260,6 @@ async def stream_agent_loop(
     uploaded_files: Optional[List[Dict]] = None,
     workload: str = "foreground",
     external_untrusted_context_seen: bool = False,
-    delegated_credential: bool = False,
     exact_approval: Optional[ExactToolApproval] = None,
     client_runtime_context: Optional[Dict[str, Any]] = None,
     _is_teacher_run: bool = False,
@@ -21296,18 +21285,11 @@ async def stream_agent_loop(
       - data: [DONE]                                        (end)
     """
 
-    # Caller and credential denials remain absolute across contract routing.
+    # Caller denials remain absolute across contract routing.
     disabled_tools = set(disabled_tools or ())
-    if delegated_credential:
-        disabled_tools.update(delegated_credential_blocked_tools())
-        if tool_policy is not None:
-            tool_policy = replace(tool_policy, disabled_tools=frozenset(
-                set(tool_policy.disabled_tools) | disabled_tools))
-
     if plan_mode:
         disabled_tools.update(plan_mode_disabled_tools())
 
-    from src.tool_capabilities import delegated_tool_is_blocked
     _caller_hard_denials = frozenset(disabled_tools | (
         set(tool_policy.all_disabled_names()) if tool_policy else set()
     ))
@@ -21357,7 +21339,6 @@ async def stream_agent_loop(
             active_email=active_email,
             history_session=history_session,
             external_untrusted_context_seen=external_untrusted_context_seen,
-            delegated_credential=delegated_credential,
             workspace=workspace,
             client_runtime_context=client_runtime_context,
             external_tool_schemas=external_tool_schemas,
@@ -21454,7 +21435,6 @@ async def stream_agent_loop(
             or messages_contain_external_untrusted_context(messages)
         ),
         approval_gate_bypassed=_tool_approval_gate_bypassed(exact_approval),
-        delegated_credential=bool(delegated_credential),
     )
     _has_tui_host_bridge = _tui_host_bridge_is_usable(client_runtime_context)
     if (
@@ -21533,10 +21513,6 @@ async def stream_agent_loop(
             schema["function"]["name"]
             for schema in normalized_external_tool_schemas
         }
-    if delegated_credential:
-        # owner is the admin who minted the token, so the call above returns
-        # nothing. Cap the run regardless of who it acts for.
-        public_blocked_tools.update(delegated_credential_blocked_tools())
     if public_blocked_tools:
         disabled_tools.update(public_blocked_tools)
         # MCP tools are namespaced dynamically, so hide all MCP schemas for
@@ -24662,8 +24638,7 @@ async def stream_agent_loop(
             ]
             for schema in normalized_external_tool_schemas:
                 function = schema["function"]
-                if (function["name"] in _caller_hard_denials
-                        or (delegated_credential and delegated_tool_is_blocked(function["name"]))):
+                if function["name"] in _caller_hard_denials:
                     continue
                 contract_lines.append(
                     f"- {function['name']}: {function.get('description') or 'Environment operation'}; "
@@ -25333,9 +25308,7 @@ async def stream_agent_loop(
         # execution, and only a one-use server record can cross that boundary.
         return [schema for schema in schemas or ()
                 if schema.get("function", {}).get("name", schema.get("name")) not in _caller_hard_denials
-                and not (tool_policy and tool_policy.block_all_tool_calls)
-                and not (delegated_credential and delegated_tool_is_blocked(
-                    schema.get("function", {}).get("name", schema.get("name"))))]
+                and not (tool_policy and tool_policy.block_all_tool_calls)]
 
     def _tool_schemas_for_route(route_state):
         route_mcp_schemas = route_state["mcp_schemas"]
@@ -26951,7 +26924,6 @@ async def stream_agent_loop(
                     "manage_settings",
                     "manage_endpoints",
                     "manage_mcp",
-                    "manage_tokens",
                     "manage_webhooks",
                     "list_cached_models",
                     "list_downloads",
@@ -38415,7 +38387,6 @@ async def stream_agent_loop(
             external_untrusted_context_seen=run_security.external_untrusted_context_seen,
             client_runtime_context=client_runtime_context,
             plan_mode=plan_mode,
-            delegated_credential=delegated_credential,
         )
 
     yield "data: [DONE]\n\n"

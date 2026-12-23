@@ -11,6 +11,7 @@ fi
 
 echo "Installing Odysseus UI service..."
 echo "Make sure you've edited odysseus-ui.service with your username and paths first!"
+echo "Run setup.py first too: it creates the admin account, and the service does not."
 echo ""
 
 sudo cp "$SERVICE_FILE" /etc/systemd/system/

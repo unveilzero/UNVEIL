@@ -453,17 +453,9 @@ async def test_missing_or_insufficient_request_authority(declared, monkeypatch):
     session.call_tool.assert_not_awaited()
 
 
-# 16. Non-admin and delegated-credential restrictions.
+# 16. Non-admin restriction.
 @pytest.mark.asyncio
-async def test_non_admin_and_delegated_credential_restrictions(
-    declared, monkeypatch
-):
-    # Delegated credential (API token)
-    delegated_context = ToolRunSecurityContext(delegated_credential=True)
-    decision = delegated_context.decision_for(WRITE_TOOL)
-    assert decision.allowed is False
-    assert "API-token" in (decision.reason or "")
-
+async def test_non_admin_restriction(declared, monkeypatch):
     manager, session = mock_mcp_manager()
     monkeypatch.setattr(execution, "get_mcp_manager", lambda: manager)
     monkeypatch.setattr(execution, "_owner_is_admin", lambda owner: False)

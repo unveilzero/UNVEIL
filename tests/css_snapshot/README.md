@@ -14,13 +14,13 @@ baseline. It moves no CSS itself.
 
 | Dimension | Values |
 |---|---|
-| Pages | `static/index.html` (app shell, 76 elements), `static/login.html` (14), the bench (586 selectors) |
+| Pages | `static/index.html` (app shell, 76 elements), `static/login.html` (11), the bench (586 selectors) |
 | Viewports | 1440x900, 820x1000, 768x1024 (touch), 390x844 (touch) |
 | Themes | dark (default) and `:root.light` |
 | Density | default, `:root.density-compact`, `:root.density-spacious` |
 | Properties | 122 pinned properties per element, plus every custom property on `:root` and `body` |
 
-That is 676 elements x 24 variants = 16,224 element snapshots per run, in
+That is 673 elements x 24 variants = 16,152 element snapshots per run, in
 about 21 seconds.
 
 The **app shell** page measures real elements in the markup the server sends,
@@ -148,6 +148,6 @@ keyframes, metadata and relative line counts still affect measurements. The
 existing cascade-order self-test still detects a reordered declaration.
 
 The PR #40 canonical baseline and its exact justification are documented in
-[`pr40-validation.md`](pr40-validation.md). All 122 properties and 676 inventory
+[`pr40-validation.md`](pr40-validation.md). All 122 properties and 673 inventory
 elements remain covered; only one element/property opts into line-relative
 measurement.

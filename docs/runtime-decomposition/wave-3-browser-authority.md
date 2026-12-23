@@ -243,6 +243,9 @@ instructions/schema/index no longer advertise executable page interactions.
 The agent loop change is only the browser prompt snippet; it is not decomposed.
 Wave 5B lifecycle mechanics and MCP transport are not modified.
 
+The list records the gate at the time of this report. One of its files was
+removed later, so run it on the commit of this report.
+
 ```sh
 python3 -m pytest -q -rs $(cat docs/runtime-decomposition/wave-3-final-tests.txt)
 python3 -m pytest -q -rs

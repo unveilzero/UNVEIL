@@ -1287,7 +1287,6 @@ _ADMIN_TOOLS = {
     "manage_endpoints",
     "manage_mcp",
     "manage_webhooks",
-    "manage_tokens",
     "manage_settings",
     "download_model",
     "serve_model",
@@ -1694,14 +1693,6 @@ async def execute_tool_block(
             "security_context must be a ToolRunSecurityContext or "
             "NO_TOOL_SECURITY_CONTEXT"
         )
-
-    # Credential denial precedes authority, exact approval claim and bridges.
-    if (isinstance(security_context, ToolRunSecurityContext)
-            and security_context.delegated_credential):
-        from src.tool_capabilities import delegated_tool_is_blocked
-        if delegated_tool_is_blocked(getattr(block, "tool_type", None), getattr(block, "content", None)):
-            decision = security_context.decision_for(block.tool_type, block.content)
-            return blocked_tool_result(block.tool_type, decision.reason)
 
     authority = active_request_authority() if request_authority is MISSING_AUTHORITY else request_authority
     parent = active_request_authority()
@@ -2357,7 +2348,7 @@ async def _execute_tool_block_impl(
         first_line = content.split("\n")[0].strip()[:60]
         desc = f"api_call: {first_line}"
         result = await dispatched(do_api_call(content))
-    elif tool in ("manage_endpoints", "manage_mcp", "manage_webhooks", "manage_tokens", "manage_settings"):
+    elif tool in ("manage_endpoints", "manage_mcp", "manage_webhooks", "manage_settings"):
         # Registry-dispatched (agent_tools.admin_tools); owner threaded for ownership/admin checks.
         desc = tool
         result = await dispatched(_direct_fallback(tool, content, owner=owner)) \

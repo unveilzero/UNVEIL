@@ -448,6 +448,10 @@ class TestDetectAdminIntent:
     def test_general_question(self):
         assert _detect_admin_intent(self._msgs("what is the capital of France?")) is False
 
+    def test_a_question_about_answer_tokens_is_not_an_admin_request(self):
+        assert _detect_admin_intent(self._msgs("how many tokens did my last answer use?")) is False
+        assert _detect_admin_intent(self._msgs("set my token budget to 5000")) is True
+
     # --- Edge cases ---
 
     def test_empty_messages(self):

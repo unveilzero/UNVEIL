@@ -14,7 +14,6 @@ This spec covers mail and contacts in:
 - email MCP tools in `mcp_servers/email_server.py`;
 - canonical contact/CardDAV routes in `routes/contacts/contacts_routes.py`,
   with `routes/contacts_routes.py` as a compatibility shim;
-- Codex email bridge in `routes/codex_routes.py`;
 - document signed-reply flows in canonical `routes/document/document_routes.py` and document `source_email_*` fields;
 - reminder/task email senders in `routes/note_routes.py` and `src/task_scheduler.py`;
 - email/contact agent surfaces in `src/tool_implementations.py`, `src/tool_schemas.py`, `src/tool_index.py`, and `src/agent_loop.py`;
@@ -26,7 +25,6 @@ This spec covers mail and contacts in:
 
 - browser email inbox/library, compose, schedule, account, and attachment actions;
 - document-editor compose, recipient autocomplete, compose uploads, and signed-reply handoff;
-- Codex email read/draft/send routes using API-token scopes;
 - note reminder and task-output email delivery;
 - built-in email summary/reply/calendar/urgency actions;
 - scheduled email pollers and CLI one-shot pollers;
@@ -159,8 +157,6 @@ HTTP contact administration remains admin-gated, but in-process helpers have own
 ## Security Policy
 
 Email HTTP access is owner-scoped, including account selection, scheduled email rows, and attachment routes. Null-owner/single-user compatibility paths are security-sensitive and must not allow cross-user mailbox access.
-
-Codex email routes are the scoped bearer-token email API. They enforce `email:read`, `email:draft`, and `email:send` scopes and use token-owner attribution before borrowing email route handlers.
 
 Known security policy details:
 

@@ -46,7 +46,9 @@ if errorlevel 1 goto :fail
 
 echo.
 echo =========================================
-echo Update completed successfully.
+echo Update completed and the containers are started.
+echo If the login page does not open, read the log:
+echo   docker compose logs odysseus
 echo =========================================
 goto :done
 

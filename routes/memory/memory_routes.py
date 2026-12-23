@@ -65,7 +65,7 @@ def setup_memory_routes(memory_manager: MemoryManager, session_manager: SessionM
         session by id. These routes accept a caller-supplied session id, so
         without this gate a user could target another tenant's session and
         leak their chat history, their session-scoped LLM credentials, or the
-        session title. Mirrors session_routes / webhook_routes ownership.
+        session title. Mirrors session_routes ownership.
         """
         if user is not None and getattr(session_obj, "owner", None) != user:
             raise HTTPException(404, "Session not found")

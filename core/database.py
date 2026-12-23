@@ -1,6 +1,7 @@
 import os
 import logging
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -674,20 +675,6 @@ class Signature(TimestampMixin, Base):
     svg = Column(EncryptedText, nullable=True)         # vector signature, encrypted at rest
 
 
-class ApiToken(TimestampMixin, Base):
-    """API tokens for external integrations (n8n, Make, etc.)."""
-    __tablename__ = "api_tokens"
-
-    id = Column(String, primary_key=True, index=True)
-    owner = Column(String, nullable=True, index=True)
-    name = Column(String, nullable=False)
-    token_hash = Column(String, nullable=False)
-    token_prefix = Column(String, nullable=False)  # first 8 chars for display
-    scopes = Column(String, nullable=False, default="chat")
-    is_active = Column(Boolean, default=True)
-    last_used_at = Column(DateTime, nullable=True)
-
-
 class Webhook(TimestampMixin, Base):
     """Outgoing webhooks fired on events."""
     __tablename__ = "webhooks"
@@ -800,7 +787,6 @@ class ScheduledTask(TimestampMixin, Base):
 
     cron_expression = Column(String, nullable=True)           # cron string e.g. "*/5 * * * *"
     then_task_id   = Column(String, ForeignKey("scheduled_tasks.id", ondelete="SET NULL"), nullable=True)
-    webhook_token  = Column(String, nullable=True, unique=True)
     crew_member_id = Column(String, nullable=True)     # optional link to crew_members.id
     # character_id historically referenced an agent_characters table that was
     # never actually created. Keep the column for schema compatibility but
@@ -1590,7 +1576,6 @@ def _migrate_add_multiuser_owner_columns():
     _migrate_add_owner_to_table("gallery_images", "ix_gallery_images_owner")
     _migrate_add_owner_to_table("user_tools", "ix_user_tools_owner")
     _migrate_add_owner_to_table("comparisons", "ix_comparisons_owner")
-    _migrate_add_owner_to_table("api_tokens", "ix_api_tokens_owner")
     # documents derived ownership from their session join until this column
     # existed; the legacy-owner sweep (below) backfills it on the next boot.
     _migrate_add_owner_to_table("documents", "ix_documents_owner")
@@ -1618,34 +1603,6 @@ def _migrate_add_gallery_caption_column():
         except Exception:
             pass
 
-
-def _migrate_add_api_token_scopes_column():
-    """Add API token scopes for existing installs.
-
-    Existing tokens get the current only-supported scope (`chat`) so they keep
-    working after the schema migration, but route checks no longer treat tokens
-    as an unscoped bearer credential.
-    """
-    import sqlite3
-    db_path = DATABASE_URL.replace("sqlite:///", "")
-    if not os.path.exists(db_path):
-        return
-    conn = None
-    try:
-        conn = sqlite3.connect(db_path)
-        columns = [row[1] for row in conn.execute("PRAGMA table_info(api_tokens)").fetchall()]
-        if columns and "scopes" not in columns:
-            conn.execute("ALTER TABLE api_tokens ADD COLUMN scopes TEXT NOT NULL DEFAULT 'chat'")
-            conn.execute("UPDATE api_tokens SET scopes = 'chat' WHERE scopes IS NULL OR scopes = ''")
-            conn.commit()
-            logging.getLogger(__name__).info("Migrated: added scopes column to api_tokens")
-    except Exception as e:
-        logging.getLogger(__name__).warning(f"api_tokens.scopes migration failed: {e}")
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
 
 def _migrate_assign_legacy_owner():
     """Assign all null-owner data to the first (admin) user.
@@ -1699,7 +1656,7 @@ def _migrate_assign_legacy_owner():
             "calendars", "calendar_events", "integrations",
             "scheduled_tasks", "task_runs", "crew_members",
             "gallery_albums", "gallery_people", "user_tool_data",
-            "api_tokens", "webhooks",
+            "webhooks",
         ]
         for table in tables:
             try:
@@ -1992,11 +1949,10 @@ def _migrate_add_mcp_oauth_tokens_column():
         logging.getLogger(__name__).warning(f"oauth_tokens migration: {e}")
 
 def _migrate_add_task_v2_columns():
-    """Add cron_expression, then_task_id, webhook_token to scheduled_tasks."""
+    """Add cron_expression, then_task_id to scheduled_tasks."""
     new_cols = {
         "cron_expression": "VARCHAR",
         "then_task_id": "VARCHAR",
-        "webhook_token": "VARCHAR",
     }
     try:
         with engine.connect() as conn:
@@ -2004,8 +1960,6 @@ def _migrate_add_task_v2_columns():
             for col_name, col_def in new_cols.items():
                 if col_name not in cols:
                     conn.execute(text(f"ALTER TABLE scheduled_tasks ADD COLUMN {col_name} {col_def}"))
-            if "webhook_token" not in cols:
-                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_scheduled_tasks_webhook ON scheduled_tasks(webhook_token)"))
             conn.commit()
             logging.getLogger(__name__).info("Task v2 columns migration complete")
     except Exception as e:
@@ -2366,6 +2320,51 @@ def _migrate_add_task_authority_column():
             conn.execute(text("ALTER TABLE scheduled_tasks ADD COLUMN request_authority_json TEXT"))
 
 
+def _migrate_drop_api_tokens():
+    """Delete the stored API tokens. The app no longer accepts them."""
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS api_tokens"))
+
+
+TASK_LINK_REMOVED_REASON = (
+    "Paused: the task link trigger was removed. "
+    "Edit this task, choose a schedule or an event, then resume it. "
+    "Until then, a task that starts this one next does not start it."
+)
+
+
+def _migrate_retire_task_links():
+    """Clear the stored link tokens and pause each task a link started.
+
+    A paused task gets a failed run entry, so its owner sees the reason.
+    """
+    with engine.begin() as conn:
+        columns = {column["name"] for column in inspect(conn).get_columns("scheduled_tasks")}
+        started_by_link = "trigger_type = 'webhook'"
+        if "webhook_token" in columns:
+            started_by_link += (
+                " OR (webhook_token IS NOT NULL AND trigger_type NOT IN ('schedule', 'event'))"
+            )
+        retired = conn.execute(
+            text(f"SELECT id FROM scheduled_tasks WHERE {started_by_link}")
+        ).scalars().all()
+        if "webhook_token" in columns:
+            conn.execute(text(
+                "UPDATE scheduled_tasks SET webhook_token = NULL WHERE webhook_token IS NOT NULL"
+            ))
+        tasks, runs, now = ScheduledTask.__table__, TaskRun.__table__, utcnow_naive()
+        for task_id in retired:
+            conn.execute(runs.insert().values(
+                id=str(uuid.uuid4()), task_id=task_id, started_at=now, finished_at=now,
+                status="error", result=TASK_LINK_REMOVED_REASON, error=TASK_LINK_REMOVED_REASON,
+            ))
+            conn.execute(tasks.update().where(tasks.c.id == task_id).values(
+                status="paused", trigger_type="schedule", next_run=None, last_run=now,
+            ))
+    if retired:
+        logger.warning("Paused %d task(s) that used the removed link trigger", len(retired))
+
+
 def init_db():
     """
     Initialize the database by creating all tables.
@@ -2373,8 +2372,8 @@ def init_db():
     """
     _migrate_model_endpoints()
     Base.metadata.create_all(bind=engine)
-    # Lock the DB file (and any SQLite sidecars) to 0o600 — it holds bearer-token
-    # + bcrypt hashes and encrypted provider keys. POSIX only; safe_chmod no-ops
+    # Lock the DB file (and any SQLite sidecars) to 0o600: it holds
+    # encrypted provider keys and private user data. POSIX only; safe_chmod no-ops
     # on Windows (ACL-restricted profile dir) and the path helper returns None for
     # Postgres / in-memory. Must stay AFTER create_all: the file is born here at
     # the umask default, and nothing below resets the mode. The path comes from
@@ -2435,7 +2434,6 @@ def init_db():
     _migrate_add_mode_column()
     _migrate_add_multiuser_owner_columns()
     _migrate_add_gallery_caption_column()
-    _migrate_add_api_token_scopes_column()
     _migrate_backfill_document_owner_from_session()
     _migrate_assign_legacy_owner()
     _migrate_add_tidy_verdict()
@@ -2452,6 +2450,8 @@ def init_db():
     _migrate_drop_ping_notes_tasks()
     _migrate_add_crew_member_id()
     _migrate_add_assistant_columns()
+    _migrate_drop_api_tokens()
+    _migrate_retire_task_links()
     _migrate_add_email_smtp_security()
     _migrate_email_account_default_invariant()
     _migrate_seed_email_account()

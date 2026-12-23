@@ -10,14 +10,18 @@ This page keeps the detailed install, deployment, troubleshooting, and configura
 
 > **Branch note:** `dev` is the default branch and contains the latest development changes, but it may be unstable. For the more stable curated branch, use [`main`](https://github.com/odysseus-dev/odysseus/tree/main).
 
-Defaults work out of the box: clone, run, then configure models/search/email
-inside **Settings**. Only edit `.env` for deployment-level overrides like
-`APP_BIND`, `APP_PORT`, `AUTH_ENABLED`, `DATABASE_URL`, or a pre-seeded admin password.
+Clone, choose the password of the first admin account, run, then configure
+models/search/email inside **Settings**. The other defaults work out of the box.
+Only edit `.env` for that password and for deployment-level overrides like
+`APP_BIND`, `APP_PORT`, `AUTH_ENABLED`, or `DATABASE_URL`.
 
-On first setup, Odysseus creates an admin account (`admin` unless
-`ODYSSEUS_ADMIN_USER` is set) and prints a temporary password in the terminal.
-For Docker installs, the same line is in `docker compose logs odysseus`.
-Use that for the first login, then change it in **Settings**.
+`setup.py` creates the first admin account. It takes the password from
+`ODYSSEUS_ADMIN_PASSWORD` (at least 8 characters) and the name from
+`ODYSSEUS_ADMIN_USER` (default `admin`). If no password is set, it asks for both
+in the terminal. If there is no terminal either, as in Docker, it stops with exit
+code 1. The app then does not start, and `docker compose logs odysseus` shows why.
+The portable Windows build asks in a local window. `setup.py` prints no password.
+An admin creates all other accounts in **Settings**.
 
 Contributing? See [CONTRIBUTING.md](https://github.com/odysseus-dev/odysseus/blob/dev/CONTRIBUTING.md) for setup, testing, and pull request guidelines.
 
@@ -25,7 +29,7 @@ Contributing? See [CONTRIBUTING.md](https://github.com/odysseus-dev/odysseus/blo
 ```bash
 git clone https://github.com/odysseus-dev/odysseus.git
 cd odysseus
-cp .env.example .env       # optional, but recommended for explicit defaults
+cp .env.example .env       # then set ODYSSEUS_ADMIN_PASSWORD in .env
 docker compose up -d --build
 ```
 To include optional extras in the image (PDF viewer, Office extraction; includes AGPL PyMuPDF), build with `docker compose build --build-arg INSTALL_OPTIONAL=true` before `up`.
@@ -420,7 +424,7 @@ Local GPU *serving* of vLLM/SGLang needs Linux/WSL2; for a local model on Window
 [Ollama](https://ollama.com/download) is the easiest path — point Odysseus at
 `http://localhost:11434/v1` in Settings.
 
-Open `http://localhost:7000`, log in with the generated admin password,
+Open `http://localhost:7000`, log in with the admin account you created during setup,
 and configure everything else inside **Settings**.
 
 ## Troubleshooting & Advanced Setup
@@ -503,17 +507,17 @@ passwords will fail. See [the Outlook email guide](email-outlook.md) for the
 current limitation and the planned integration direction.
 
 ## Security Notes
-Odysseus is a self-hosted workspace with powerful local tools: shell access, file uploads, model downloads, web research, email/calendar integrations, and API tokens. Treat it like an admin console.
+Odysseus is a self-hosted workspace with powerful local tools: shell access, file uploads, model downloads, web research, and email/calendar integrations. Treat it like an admin console.
 
 - Keep `AUTH_ENABLED=true` for any network-accessible deployment.
 - Keep `LOCALHOST_BYPASS=false` outside local development.
 - Leave `SECURE_COOKIES` unset unless you need to override it: session cookies are marked `Secure` whenever the request arrives over HTTPS. Use `SECURE_COOKIES=true` to force it on for a proxy whose scheme Odysseus cannot see, or `SECURE_COOKIES=false` to force it off while you still serve plain HTTP alongside HTTPS.
 - Do not expose it directly to the public internet without HTTPS and a trusted reverse proxy or private access layer.
 - Keep `.env`, `data/`, `logs/`, databases, uploads, generated media, backups, auth/session files, API keys, and model/provider tokens out of Git and private shares. They are ignored by default.
-- Review `data/auth.json` after first boot: disable open signup unless you intentionally want it, make only your own account admin, and keep demo/test accounts non-admin.
-- Non-admin users do not get shell/Python/file read/write by default, and admin-only routes/tools such as MCP management, API tokens, webhooks, model/cookbook serving, backup/vault, and app settings are admin-gated. Other features are controlled by per-user privileges, so review each user's privileges before exposing a deployment.
+- Only an admin can create accounts, in **Settings**. Make only your own account admin, and keep demo/test accounts non-admin.
+- Non-admin users do not get shell/Python/file read/write by default, and admin-only routes/tools such as MCP management, webhooks, model/cookbook serving, backup/vault, and app settings are admin-gated. Other features are controlled by per-user privileges, so review each user's privileges before exposing a deployment.
 - Rotate any API keys or tokens that were ever pasted into a shared chat, demo, screenshot, or log.
-- If you enable API tokens or webhooks, create separate tokens per integration and delete unused ones.
+- If you add webhooks, use a separate signing secret for each one and delete unused ones.
 - Prefer binding manual development runs to `127.0.0.1`; bind to `0.0.0.0` only when you intentionally want LAN/reverse-proxy access.
 - Keep ChromaDB, SearXNG, ntfy, Ollama, vLLM, llama.cpp, databases, and raw model/provider APIs internal-only. Expose only the authenticated Odysseus web/API entrypoint through your trusted proxy or private access layer.
 - Before publishing a fork, run `git status --short` and confirm no private files from `.env`, `data/`, `logs/`, uploads, backups, or local databases are staged.
@@ -654,9 +658,9 @@ curl -s -o /dev/null -w '%{http_version}\n' https://odysseus.example.com/
 # 2
 ```
 
-The status code is not the thing to check here — a logged-out request redirects
-to the login page, so `curl -I` shows `HTTP/2 302`, and the `HTTP/2` prefix is
-the part that matters. The browser reports the same in the Network panel's
+The status code is not the thing to check here. Without a login, a page request
+is redirected to the login page, and `curl -I` shows `HTTP/2 401` because it sends
+a `HEAD` request. The `HTTP/2` prefix is the part that matters. The browser reports the same in the Network panel's
 Protocol column (`h2`); in Chrome and Firefox that column is hidden until you
 enable it by right-clicking the column headers.
 

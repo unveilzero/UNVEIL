@@ -25,7 +25,7 @@ def test_precached_helper_imports_offline_in_a_fresh_page_and_panels_stay_lazy()
         const page = await context.newPage();
         await page.goto(`${origin}/static/js/panels.js`);
         const installed = await page.evaluate(async () => {
-          await navigator.serviceWorker.register('/static/sw.js?v=20260916autoscroll1');
+          await navigator.serviceWorker.register('/static/sw.js?v=20261222authgate1');
           const registration = await navigator.serviceWorker.ready;
           if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true }));
           const response = await caches.match('/static/js/actionMenuOrder.js');

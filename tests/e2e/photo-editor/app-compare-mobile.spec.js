@@ -1,8 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
-// These tests borrow /login as a lightweight page. A signed-in session would
-// make the login page redirect to the app mid-test, so run them signed out.
-test.use({ storageState: { cookies: [], origins: [] } });
+// A script file opens as a small text page. It needs a login, as all app files do.
+const LIGHTWEIGHT_PAGE = '/static/js/documentStats.js';
 
 async function addAppStyles(page) {
   const { stylesheetUrls } = await import('../../helpers/stylesheets.mjs');
@@ -14,7 +13,7 @@ async function addAppStyles(page) {
 
 test('mobile compare uses tabs to show one mounted pane at a time', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/login');
+  await page.goto(LIGHTWEIGHT_PAGE);
   await addAppStyles(page);
 
   await page.evaluate(async () => {
@@ -68,7 +67,7 @@ test('mobile compare uses tabs to show one mounted pane at a time', async ({ pag
 
 test('mobile compare probe keeps feedback below models and actions split', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/login');
+  await page.goto(LIGHTWEIGHT_PAGE);
   await addAppStyles(page);
   await page.evaluate(() => {
     document.body.innerHTML = `

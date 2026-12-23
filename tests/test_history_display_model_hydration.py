@@ -457,7 +457,7 @@ async def test_model_send_routes_hydrate_before_context_build(monkeypatch, path)
 
     monkeypatch.setattr(chat_routes, "_set_user_time_from_request", lambda *_args: None)
     monkeypatch.setattr(chat_routes, "_verify_session_owner", lambda *_args: None)
-    monkeypatch.setattr(chat_routes, "effective_user", lambda *_args: "alice")
+    monkeypatch.setattr(chat_routes, "get_current_user", lambda *_args: "alice")
     monkeypatch.setattr(
         chat_routes,
         "_clear_orphaned_session_endpoint",

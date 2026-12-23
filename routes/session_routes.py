@@ -6,7 +6,7 @@ import uuid
 import time
 from pathlib import Path
 from datetime import datetime
-from fastapi import APIRouter, Form, HTTPException, Response, Request, Depends, Query
+from fastapi import APIRouter, Form, HTTPException, Response, Request, Query
 import logging
 
 from core.session_manager import SessionManager
@@ -14,11 +14,9 @@ from core.models import ChatMessage
 from src.request_models import SessionResponse
 from core.database import Session as DbSession, SessionLocal, Document, GalleryImage, utcnow_naive
 from src.auth_helpers import (
-    effective_user,
+    get_current_user,
     _auth_disabled,
     owner_filter,
-    is_delegated_credential,
-    require_chat_api_token_scope,
 )
 from src.session_image_cleanup import _generated_image_path_for_cleanup, session_image_refs
 from src.session_actions import is_session_recently_active
@@ -221,7 +219,7 @@ def _verify_session_owner(request: Request, session_id: str, session_manager=Non
     keeps QA/dev instances with AUTH_ENABLED=false from rejecting owner-stamped
     rows created while auth was previously enabled.
     """
-    user = effective_user(request)
+    user = get_current_user(request)
     if not user and not _auth_disabled():
         raise HTTPException(401, "Authentication required")
     db = SessionLocal()
@@ -245,12 +243,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api",
     tags=["sessions"],
-    dependencies=[Depends(require_chat_api_token_scope)],
 )
 
 def _current_user_is_admin(request: Request, user: str | None) -> bool:
-    if is_delegated_credential(request):
-        return False
     if not user:
         return False
     auth_mgr = getattr(request.app.state, "auth_manager", None)
@@ -279,22 +274,6 @@ def _reject_raw_endpoint_url_for_non_admin(
     # endpoint validation have already happened.
     if user and not _current_user_is_admin(request, user):
         raise HTTPException(403, "Choose a registered model endpoint")
-
-
-def _reject_delegated_session_options(
-    request: Request,
-    *,
-    skip_validation: bool = False,
-    api_key: str | None = None,
-) -> None:
-    """Keep bearer credentials from exercising interactive-admin options."""
-    if is_delegated_credential(request) and (
-        skip_validation or bool((api_key or "").strip())
-    ):
-        raise HTTPException(
-            403,
-            "API tokens cannot supply endpoint credentials or skip endpoint validation",
-        )
 
 
 def _persist_session_headers(session_id: str, headers: dict | None) -> bool:
@@ -387,7 +366,7 @@ def setup_session_routes(
     
     @router.get("/sessions")
     def list_sessions(request: Request):
-        user = effective_user(request)
+        user = get_current_user(request)
         active_incognito_id = str(request.query_params.get("active_incognito_id") or "").strip()
         # Lazy purge: incognito sessions are ephemeral by design — wipe leftovers
         # from the DB and session_manager so they vanish on the next page refresh.
@@ -531,12 +510,7 @@ def setup_session_routes(
         cwd: str = Form(None),
     ):
         skip_val = str(skip_validation).lower() == "true"
-        user = effective_user(request)
-        _reject_delegated_session_options(
-            request,
-            skip_validation=skip_val,
-            api_key=api_key,
-        )
+        user = get_current_user(request)
         endpoint_api_key = ""
         endpoint_base_url = ""
         _reject_raw_endpoint_url_for_non_admin(request, user, endpoint_id, endpoint_url)
@@ -621,7 +595,7 @@ def setup_session_routes(
                 model_to_use = found
         
         sid = str(uuid.uuid4())
-        user = effective_user(request)
+        user = get_current_user(request)
         session = session_manager.create_session(
             session_id=sid,
             name=name or "",
@@ -703,7 +677,7 @@ def setup_session_routes(
                 db.close()
         # Switch model/endpoint mid-session
         if model is not None and endpoint_url is not None:
-            user = effective_user(request)
+            user = get_current_user(request)
             _reject_raw_endpoint_url_for_non_admin(request, user, endpoint_id, endpoint_url)
             endpoint_api_key = ""
             endpoint_base_url = ""
@@ -777,7 +751,7 @@ def setup_session_routes(
         messages = body.get("messages", [])
         from core.models import ChatMessage
         from routes.chat_helpers import _enforce_message_guard
-        owner = effective_user(request)
+        owner = get_current_user(request)
         try:
             metadata = [sanitize_client_message_metadata(message.get("metadata")) for message in messages]
             # UNVEIL security layer: the texts are read as they are stored, and together.
@@ -834,7 +808,7 @@ def setup_session_routes(
 
                 if session_manager.delete_session(sid):
                     from routes.chat_helpers import remove_session_sft_trace_rows
-                    remove_session_sft_trace_rows(effective_user(request), sid)
+                    remove_session_sft_trace_rows(get_current_user(request), sid)
                     deleted_count += 1
             except Exception:
                 pass
@@ -872,7 +846,7 @@ def setup_session_routes(
             if (session_manager.delete_session(sid, delete_images=True) if delete_images
                     else session_manager.delete_session(sid)):
                 from routes.chat_helpers import remove_session_sft_trace_rows
-                remove_session_sft_trace_rows(effective_user(request), sid)
+                remove_session_sft_trace_rows(get_current_user(request), sid)
                 return {"status": "deleted"}
             else:
                 raise HTTPException(404, "Session not found")
@@ -1015,7 +989,7 @@ def setup_session_routes(
     @router.get("/sessions/archived")
     def list_archived_sessions(request: Request, search: str = "", offset: int = 0, limit: int = 20, sort: str = "recent", model: str = ""):
         """List archived sessions for the archive browser."""
-        user = effective_user(request)
+        user = get_current_user(request)
         db = SessionLocal()
         try:
             q = db.query(DbSession).filter(DbSession.archived == True)
@@ -1149,7 +1123,7 @@ def setup_session_routes(
     
     @router.post("/sessions/save")
     def sessions_save_now(request: Request):
-        user = effective_user(request)
+        user = get_current_user(request)
         if not user:
             raise HTTPException(401, "Not authenticated")
         session_manager.save_sessions()
@@ -1162,12 +1136,10 @@ def setup_session_routes(
         model: str = Form("gpt-4o"),
         rag: str = Form(None)
     ):
-        if is_delegated_credential(request):
-            raise HTTPException(403, "This session type requires an interactive session")
         if not OPENAI_API_KEY:
             raise HTTPException(400, "Server missing OPENAI_API_KEY")
         sid = str(uuid.uuid4())
-        user = effective_user(request)
+        user = get_current_user(request)
         session = session_manager.create_session(
             session_id=sid,
             name="",
@@ -1246,7 +1218,7 @@ def setup_session_routes(
         from src.llm_core import llm_call_async
         from src.utility_effort import effort_for_call
 
-        owner = getattr(session, "owner", None) or effective_user(request)
+        owner = getattr(session, "owner", None) or get_current_user(request)
         url, model, headers = resolve_endpoint(
             "utility",
             fallback_url=getattr(session, "endpoint_url", None),
@@ -1326,7 +1298,7 @@ def setup_session_routes(
         """
         from src.llm_core import llm_call, llm_call_with_fallback
         from src.utility_effort import effort_for_call
-        user = effective_user(request)
+        user = get_current_user(request)
         single_user_mode = not user and _auth_disabled()
         user_sessions = session_manager.get_sessions_for_user(user)
 
@@ -1581,7 +1553,7 @@ def setup_session_routes(
     ):
         """Get the real context length for a session's model from the endpoint."""
         _verify_session_owner(request, session_id)
-        owner = effective_user(request)
+        owner = get_current_user(request)
         session = session_manager.get_session(session_id)
         if not session:
             raise HTTPException(404, "Session not found")
@@ -1603,18 +1575,15 @@ def setup_session_routes(
         # Server-side tool policy: non-admin owners silently lose the computer
         # tools (src/tool_security); surface that so the TUI can show it.
         try:
-            from src.tool_security import blocked_tools_for_owner, delegated_credential_blocked_tools
+            from src.tool_security import blocked_tools_for_owner
 
             _blocked = blocked_tools_for_owner(owner)
-            if is_delegated_credential(request):
-                _blocked.update(delegated_credential_blocked_tools())
         except Exception:
             _blocked = set()
         _computer = {"bash", "python", "read_file", "write_file", "host_shell"}
         _policy = {
             "computer_tools": "restricted" if _computer & _blocked else "full",
-            "reason": "API-token caller" if is_delegated_credential(request) else
-                      "non-admin owner" if _blocked else "single-user or admin",
+            "reason": "non-admin owner" if _blocked else "single-user or admin",
         }
         _workspace = {
             "backend_path": _backend_cwd,

@@ -3,7 +3,7 @@
   Odysseus - native Windows launcher (no Docker).
 
   One command to: create a virtualenv, install dependencies, run first-time
-  setup (prints an admin password on first run), and start the server.
+  setup (asks for the admin account on first run), and start the server.
   Safe to re-run - it skips whatever already exists.
 
   Usage:
@@ -165,7 +165,7 @@ if (Test-Path $cudaBase) {
 
 # 7. Start the server (use `python -m uvicorn` - bare `uvicorn` may not be on PATH)
 # -Port only reaches uvicorn as a flag. Everything that builds a URL for this
-# instance - internal_api_base(), companion pairing, the MCP OAuth callback -
+# instance - internal_api_base(), the MCP OAuth callback -
 # reads APP_PORT, so set it too or they all assume 7000.
 $env:APP_PORT = $Port
 Write-Step ("Starting Odysseus at http://{0}:{1}" -f $BindHost, $Port)

@@ -3,7 +3,6 @@ import asyncio
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -149,6 +148,19 @@ def test_distribution_paths_include_all_notices():
     assert manifest['icons'] == expected_icons
     for icon in manifest['icons']:
         assert (ROOT / 'static' / icon['src']).is_file()
+
+
+def test_app_page_carries_the_home_screen_icon():
+    """A phone loads this icon without a cookie, so the page holds the image itself."""
+    from src.app_helpers import serve_html_with_nonce
+
+    request = SimpleNamespace(state=SimpleNamespace(csp_nonce='nonce'))
+    html = serve_html_with_nonce(request, str(ROOT / 'static/index.html')).body.decode()
+    icons = re.findall(r'<link[^>]+rel="apple-touch-icon"[^>]+href="([^"]+)"', html)
+    assert len(icons) == 1
+    prefix, data = icons[0].split(',', 1)
+    assert prefix == 'data:image/png;base64'
+    assert base64.b64decode(data) == (ROOT / 'static/icons/icon-192.png').read_bytes()
 
 
 def test_browser_publication_behaviors():

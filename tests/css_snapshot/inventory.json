@@ -733,23 +733,11 @@
     },
     {
      "key": "remember-toggle",
-     "selector": "#rememberToggle"
+     "selector": ".remember-toggle"
     },
     {
      "key": "remember-dot",
      "selector": ".remember-dot"
-    },
-    {
-     "key": "setup-note",
-     "selector": "#setupNote"
-    },
-    {
-     "key": "version-label",
-     "selector": "#version-label"
-    },
-    {
-     "key": "toggle-link",
-     "selector": "#toggleLink"
     }
    ]
   },

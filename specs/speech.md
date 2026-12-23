@@ -97,7 +97,7 @@ TTS cache behavior:
 
 ## Security And Provenance
 
-Speech routes rely on app-wide authentication and do not implement route-local admin or scope checks. Bearer-token callers that pass app auth can reach speech stats/synthesis/transcription/cache-clear surfaces using global speech settings.
+Speech routes rely on app-wide authentication and do not implement route-local admin checks. Every logged-in user can reach speech stats/synthesis/transcription/cache-clear surfaces using global speech settings.
 
 Endpoint providers send user audio or assistant text to configured `ModelEndpoint` URLs with optional bearer keys. Endpoint lookup is by configured endpoint ID and currently does not enforce per-request owner filtering. `ModelEndpoint.api_key` is encrypted at rest and forwarded only process-side.
 
@@ -119,12 +119,11 @@ TTS cached audio can contain sensitive assistant text rendered as speech. The ca
 
 Existing coverage includes speech service toggles, malformed/non-string TTS provider and speed handling, cache stats plus configured eviction/disable/file filtering/error handling, STT temp cleanup, direct upload limits, model routes, and settings scrubbing.
 
-Missing coverage includes route-level STT/TTS success and failure shapes, auth/API-token behavior, endpoint owner isolation, STT type/magic rejection, TTS request-size/no-store/cache privacy behavior, degraded optional dependency paths, and frontend recorder/TTS fallback states.
+Missing coverage includes route-level STT/TTS success and failure shapes, auth behavior after a login, endpoint owner isolation, STT type/magic rejection, TTS request-size/no-store/cache privacy behavior, degraded optional dependency paths, and frontend recorder/TTS fallback states.
 
 ## Current Gaps
 
 - Visible speech settings UI is incomplete relative to backend settings.
-- Speech routes need a deliberate API-token/scope policy.
 - Endpoint speech providers need owner-isolation or explicit global-settings documentation.
 - TTS cache needs privacy policy: owner partition, TTL, no-store response headers, or accepted global cache semantics.
 - STT upload validation needs content type/extension/magic-byte policy.

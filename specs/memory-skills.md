@@ -16,7 +16,7 @@ This spec covers persistent memory and user skills in:
 - skill storage, format, import, and extraction in `services/memory/skills.py`, `services/memory/skill_format.py`, `services/memory/skill_importer.py`, and `services/memory/skill_extractor.py`;
 - skill HTTP/compatibility bindings in `routes/skills_routes.py` and evaluation/audit/job/model/prompt/publication services under `services/skills/`;
 - prompt/tool call sites in `src/chat_processor.py`, `src/agent_loop.py`, `src/ai_interaction.py`, `src/tool_implementations.py`, `src/tool_execution.py`, `src/tool_schemas.py`, and `src/tool_security.py`;
-- MCP and Codex surfaces in `mcp_servers/memory_server.py` and `routes/codex_routes.py`;
+- the MCP surface in `mcp_servers/memory_server.py`;
 - backup/admin/CLI surfaces in `routes/backup_routes.py`, canonical `routes/admin_wipe/admin_wipe_routes.py` plus its shim, `scripts/odysseus-memory`, `scripts/odysseus-skills`, and `scripts/odysseus-backup`;
 - frontend modules `static/js/memory.js` and `static/js/skills.js`;
 - tests under `tests/test_memory_*`, `tests/test_builtin_memory_consolidation.py`, `tests/test_skill_*`, and `tests/test_skills_*`.
@@ -88,8 +88,7 @@ Owner isolation is surface-specific:
 
 - HTTP memory and skills routes are expected to owner-filter normal user data;
 - native memory/skill tools are expected to pass owner context;
-- Codex exposes scoped token memory behavior separately;
-- normal memory/skills routes are cookie/current-user surfaces, not scoped token APIs;
+- memory/skills routes use the logged-in user as the owner;
 - MCP memory uses an environment-configured owner for owner-scoped stores, while the agent level-0 skill index now passes the acting owner;
 - vector dedup during memory extraction suppresses only same-owner or legacy-ownerless vector matches.
 

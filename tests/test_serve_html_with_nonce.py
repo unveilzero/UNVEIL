@@ -15,6 +15,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("starlette.responses")
 from fastapi import HTTPException
 
+from src import app_helpers
 from src.app_helpers import serve_html_with_nonce
 
 
@@ -50,3 +51,20 @@ def test_readable_template_injects_nonce(tmp_path):
     body = resp.body.decode("utf-8")
     assert "nonce-abc" in body
     assert "{{CSP_NONCE}}" not in body
+
+
+def test_the_touch_icon_is_placed_in_the_page(tmp_path):
+    page = tmp_path / "page.html"
+    page.write_text('<link rel="apple-touch-icon" href="{{APPLE_TOUCH_ICON}}">', encoding="utf-8")
+    body = serve_html_with_nonce(_request_with_nonce(), str(page)).body.decode("utf-8")
+    assert 'href="data:image/png;base64,iVBOR' in body
+
+
+def test_a_missing_touch_icon_returns_500(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_helpers, "STATIC_DIR", str(tmp_path))
+    app_helpers._touch_icon_data_url.cache_clear()
+    page = tmp_path / "page.html"
+    page.write_text('<link rel="apple-touch-icon" href="{{APPLE_TOUCH_ICON}}">', encoding="utf-8")
+    with pytest.raises(HTTPException) as exc_info:
+        serve_html_with_nonce(_request_with_nonce(), str(page))
+    assert exc_info.value.status_code == 500

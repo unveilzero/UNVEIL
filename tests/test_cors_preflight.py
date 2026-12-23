@@ -1,10 +1,9 @@
-"""Regression test for the CORS-preflight auth bypass.
+"""Which requests are a CORS preflight.
 
-AuthMiddleware is the outermost middleware, so it used to 401 the credential-less
-OPTIONS preflight before CORSMiddleware could answer it -- which blocks every
-cross-origin browser/WebView client before the real request is ever sent. The
-fix lets a genuine preflight through; `is_cors_preflight` is the pure predicate
-it uses. Guard it so the bypass can't silently regress.
+A preflight carries no login by design. AuthMiddleware is the outermost
+middleware, so it lets CORSMiddleware answer a genuine preflight and passes on
+the status and headers. `is_cors_preflight` decides what is genuine. The answer
+of the whole app is checked in test_open_requests.py.
 """
 
 import os
@@ -12,19 +11,23 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 from core.middleware import is_cors_preflight
+
+PREFLIGHT = {"origin": "http://localhost", "access-control-request-method": "POST"}
 
 
 def test_genuine_preflight_is_detected():
-    assert is_cors_preflight("OPTIONS", {"access-control-request-method": "POST"}) is True
+    assert is_cors_preflight("OPTIONS", PREFLIGHT) is True
 
 
-def test_bare_options_is_not_a_preflight():
-    # OPTIONS without Access-Control-Request-Method must NOT bypass auth.
-    assert is_cors_preflight("OPTIONS", {}) is False
+@pytest.mark.parametrize("missing", ["origin", "access-control-request-method"])
+def test_options_without_both_headers_needs_a_login(missing):
+    headers = {name: value for name, value in PREFLIGHT.items() if name != missing}
+    assert is_cors_preflight("OPTIONS", headers) is False
 
 
 def test_real_methods_are_never_preflight():
-    headers = {"access-control-request-method": "POST"}
     for method in ("GET", "POST", "PUT", "DELETE", "PATCH"):
-        assert is_cors_preflight(method, headers) is False
+        assert is_cors_preflight(method, PREFLIGHT) is False

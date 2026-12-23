@@ -460,11 +460,10 @@ def test_native_declared_input_files_establish_workspace_intent():
     })
 
 
-def test_chat_tool_privileges_use_effective_bearer_owner():
-    """Bearer TUI/WebUI turns must not be denied as the synthetic ``api`` user."""
+def test_chat_tool_privileges_use_the_signed_in_user():
     source = _CHAT_ROUTES.read_text(encoding="utf-8")
     privilege_gate = source[source.index("# Enforce per-user privileges"):]
-    assert "_user = effective_user(request)" in privilege_gate
+    assert "_user = get_current_user(request)" in privilege_gate
     assert "_user = ctx.user" not in privilege_gate
 
 

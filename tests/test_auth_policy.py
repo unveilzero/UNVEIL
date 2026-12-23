@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib
+import json
 import sys
 import types
 from pathlib import Path
@@ -40,10 +41,6 @@ def _make_manager(tmp_path):
     return mgr
 
 
-async def _immediate_to_thread(fn, *args, **kwargs):
-    return fn(*args, **kwargs)
-
-
 # ── AuthManager.policy() ───────────────────────────────────────────────
 
 
@@ -61,12 +58,6 @@ def test_policy_returns_reserved_usernames(tmp_path):
     assert "demo" in policy["reserved_usernames"]
     assert "system" in policy["reserved_usernames"]
     assert isinstance(policy["reserved_usernames"], list)
-
-
-def test_policy_returns_signup_enabled(tmp_path):
-    mgr = _make_manager(tmp_path)
-    policy = mgr.policy()
-    assert policy["signup_enabled"] is False  # default
 
 
 def test_policy_returns_session_days(tmp_path):
@@ -97,8 +88,8 @@ def test_policy_endpoint_returns_dict(tmp_path):
     assert isinstance(result, dict)
     assert "password_min_length" in result
     assert "reserved_usernames" in result
-    assert "signup_enabled" in result
     assert "session_days" in result
+    assert "signup_enabled" not in result
 
 
 def test_policy_endpoint_values_match_manager(tmp_path):
@@ -111,30 +102,6 @@ def test_policy_endpoint_values_match_manager(tmp_path):
 # ── Password length validation ─────────────────────────────────────────
 
 
-def _setup_endpoint(auth_manager):
-    sys.modules.pop("routes.auth_routes", None)
-    _real_core_package()
-    from routes.auth_routes import SetupRequest, setup_auth_routes
-
-    router = setup_auth_routes(auth_manager)
-    for route in router.routes:
-        if getattr(route, "path", None) == "/api/auth/setup":
-            return route.endpoint, SetupRequest
-    raise AssertionError("setup route not found")
-
-
-def _signup_endpoint(auth_manager):
-    sys.modules.pop("routes.auth_routes", None)
-    _real_core_package()
-    from routes.auth_routes import SignupRequest, setup_auth_routes
-
-    router = setup_auth_routes(auth_manager)
-    for route in router.routes:
-        if getattr(route, "path", None) == "/api/auth/signup":
-            return route.endpoint, SignupRequest
-    raise AssertionError("signup route not found")
-
-
 def _change_password_endpoint(auth_manager):
     sys.modules.pop("routes.auth_routes", None)
     _real_core_package()
@@ -145,34 +112,6 @@ def _change_password_endpoint(auth_manager):
         if getattr(route, "path", None) == "/api/auth/change-password":
             return route.endpoint, ChangePasswordRequest
     raise AssertionError("change-password route not found")
-
-
-def test_setup_rejects_short_password(tmp_path):
-    mgr = _make_manager(tmp_path)
-    endpoint, SetupRequest = _setup_endpoint(mgr)
-    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
-    body = SetupRequest(username="admin", password="short")
-
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(endpoint(body=body, request=request))
-
-    assert exc.value.status_code == 400
-    assert "8 characters" in exc.value.detail
-
-
-def test_signup_rejects_short_password(tmp_path):
-    mgr = _make_manager(tmp_path)
-    mgr.create_user("admin", "admin-password", is_admin=True)
-    mgr.signup_enabled = True
-    endpoint, SignupRequest = _signup_endpoint(mgr)
-    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
-    body = SignupRequest(username="newuser", password="short")
-
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(endpoint(body=body, request=request))
-
-    assert exc.value.status_code == 400
-    assert "8 characters" in exc.value.detail
 
 
 def test_change_password_rejects_short_password(tmp_path):
@@ -192,29 +131,98 @@ def test_change_password_rejects_short_password(tmp_path):
 
     assert exc.value.status_code == 400
     assert "8 characters" in exc.value.detail
+    assert mgr.verify_password("alice", "old-password") is True
 
 
-def test_setup_accepts_exactly_min_length_password(tmp_path):
+def test_change_password_length_boundary(tmp_path):
     mgr = _make_manager(tmp_path)
-    endpoint, SetupRequest = _setup_endpoint(mgr)
-    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
-    body = SetupRequest(username="admin", password="12345678")
-
-    result = asyncio.run(endpoint(body=body, request=request))
-
-    assert result == {"ok": True, "message": "Admin account created"}
-
-
-def test_setup_rejects_seven_char_password(tmp_path):
-    mgr = _make_manager(tmp_path)
-    endpoint, SetupRequest = _setup_endpoint(mgr)
-    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
-    body = SetupRequest(username="admin", password="1234567")
+    mgr.create_user("alice", "old-password", is_admin=False)
+    endpoint, ChangePasswordRequest = _change_password_endpoint(mgr)
+    request = SimpleNamespace(cookies={"odysseus_session": mgr.create_session("alice", "old-password")})
 
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(endpoint(body=body, request=request))
-
+        asyncio.run(endpoint(
+            body=ChangePasswordRequest(current_password="old-password", new_password="1234567"),
+            request=request,
+        ))
     assert exc.value.status_code == 400
+    assert mgr.verify_password("alice", "1234567") is False
+
+    result = asyncio.run(endpoint(
+        body=ChangePasswordRequest(current_password="old-password", new_password="12345678"),
+        request=request,
+    ))
+    assert result == {"ok": True}
+    assert mgr.verify_password("alice", "12345678") is True
+
+
+# Deleting an account
+
+
+def _delete_user_endpoint(auth_manager):
+    sys.modules.pop("routes.auth_routes", None)
+    _real_core_package()
+    from routes.auth_routes import DeleteUserRequest, setup_auth_routes
+
+    router = setup_auth_routes(auth_manager)
+    for route in router.routes:
+        if getattr(route, "path", None) == "/api/auth/users" and "DELETE" in route.methods:
+            return route.endpoint, DeleteUserRequest
+    raise AssertionError("delete user route not found")
+
+
+def _delete_as(mgr, requesting_user, target):
+    """Send the delete request with a real session of ``requesting_user``."""
+    endpoint, DeleteUserRequest = _delete_user_endpoint(mgr)
+    token = mgr.create_session(requesting_user, f"{requesting_user}-password")
+    request = SimpleNamespace(cookies={"odysseus_session": token})
+    return asyncio.run(endpoint(body=DeleteUserRequest(username=target), request=request))
+
+
+def _manager_with_admin_and_bob(tmp_path):
+    mgr = _make_manager(tmp_path)
+    assert mgr.create_user("admin", "admin-password", is_admin=True)
+    assert mgr.create_user("bob", "bob-password", is_admin=False)
+    return mgr
+
+
+def test_admin_delete_removes_the_account_and_its_sessions(tmp_path):
+    mgr = _manager_with_admin_and_bob(tmp_path)
+    bob_token = mgr.create_session("bob", "bob-password")
+
+    assert _delete_as(mgr, "admin", "bob") == {"ok": True}
+
+    assert set(mgr.users) == {"admin"}
+    assert set(json.loads(Path(mgr.auth_path).read_text(encoding="utf-8"))["users"]) == {"admin"}
+    assert bob_token not in mgr._sessions
+
+
+@pytest.mark.parametrize(
+    ("requesting_user", "target", "status"),
+    [("admin", "ghost", 400), ("admin", "admin", 400), ("bob", "admin", 403)],
+    ids=["unknown user", "own account", "caller is not an admin"],
+)
+def test_refused_delete_changes_nothing(tmp_path, requesting_user, target, status):
+    mgr = _manager_with_admin_and_bob(tmp_path)
+    admin_token = mgr.create_session("admin", "admin-password")
+    bob_token = mgr.create_session("bob", "bob-password")
+    stored = Path(mgr.auth_path).read_bytes()
+
+    with pytest.raises(HTTPException) as exc:
+        _delete_as(mgr, requesting_user, target)
+
+    assert exc.value.status_code == status
+    assert Path(mgr.auth_path).read_bytes() == stored
+    assert mgr.validate_token(admin_token) is True
+    assert mgr.validate_token(bob_token) is True
+
+
+def test_manager_refuses_a_delete_by_a_user_who_is_not_an_admin(tmp_path):
+    mgr = _manager_with_admin_and_bob(tmp_path)
+
+    assert mgr.delete_user("admin", "bob") is False
+    assert mgr.delete_user("ghost", "admin") is False
+    assert set(mgr.users) == {"admin", "bob"}
 
 
 # ── Login "remember me" cookie lifetime ────────────────────────────────

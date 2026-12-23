@@ -367,41 +367,15 @@ def test_candidates_empty_owner_cannot_query_foreign_private_endpoint():
         db.close()
 
 
-def test_editor_routes_api_token_without_chat_scope_returns_403():
-    """Bearer API token missing 'chat' scope is rejected with 403."""
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def inject_token_middleware(request, call_next):
-        request.state.api_token = True
-        request.state.api_token_scopes = ["image", "read"]  # Missing "chat"
-        request.state.api_token_owner = "alice"
-        return await call_next(request)
-
-    app.include_router(setup_editor_agent_routes())
-    client = TestClient(app, raise_server_exceptions=False)
-
-    resp_plan = client.post("/api/editor/plan", json={"prompt": "make it pop"})
-    assert resp_plan.status_code == 403
-    assert "chat" in resp_plan.json().get("detail", "")
-
-    resp_agent = client.post("/api/editor/agent", json={"prompt": "make it pop"})
-    assert resp_agent.status_code == 403
-    assert "chat" in resp_agent.json().get("detail", "")
-
-
-def test_editor_routes_api_token_with_chat_scope_resolves_owner_endpoint():
-    """Bearer API token with 'chat' scope resolves the token owner's endpoints."""
+def test_editor_routes_resolve_only_endpoints_of_the_signed_in_user():
+    """A signed-in user reaches their own endpoints and no endpoint of another user."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     db = SessionLocal()
     try:
         alice_ep = ModelEndpoint(
-            id="ep-alice-token",
+            id="ep-alice-owned",
             name="Alice Cluster",
             base_url="http://127.0.0.1:9098/v1",
             owner="alice",
@@ -409,7 +383,7 @@ def test_editor_routes_api_token_with_chat_scope_resolves_owner_endpoint():
             cached_models=json.dumps(["alice-model"]),
         )
         bob_ep = ModelEndpoint(
-            id="ep-bob-token",
+            id="ep-bob-owned",
             name="Bob Cluster",
             base_url="http://127.0.0.1:9099/v1",
             owner="bob",
@@ -423,36 +397,34 @@ def test_editor_routes_api_token_with_chat_scope_resolves_owner_endpoint():
         app = FastAPI()
 
         @app.middleware("http")
-        async def inject_token_middleware(request, call_next):
-            request.state.api_token = True
-            request.state.api_token_scopes = ["chat"]
-            request.state.api_token_owner = "alice"
+        async def identity(request, call_next):
+            request.state.current_user = "alice"
             return await call_next(request)
 
         app.include_router(setup_editor_agent_routes())
         client = TestClient(app, raise_server_exceptions=False)
 
-        # Alice's token querying Alice's endpoint resolves
-        cands = eam._candidates("alice", "ep-alice-token::alice-model")
+        # Alice's own endpoint resolves
+        cands = eam._candidates("alice", "ep-alice-owned::alice-model")
         assert len(cands) == 1
-        assert cands[0]["endpoint_id"] == "ep-alice-token"
+        assert cands[0]["endpoint_id"] == "ep-alice-owned"
 
-        # Alice's token querying Bob's endpoint fails closed
-        cands_bob = eam._candidates("alice", "ep-bob-token::bob-model")
+        # Bob's endpoint does not resolve for Alice
+        cands_bob = eam._candidates("alice", "ep-bob-owned::bob-model")
         assert cands_bob == []
 
-        # Route-level check: calling /api/editor/plan with Alice's token targeting Bob's endpoint
-        # falls back and does NOT route to Bob
+        # Route-level check: when Alice names Bob's endpoint, /api/editor/plan
+        # falls back and does not route to Bob
         resp = client.post(
             "/api/editor/plan",
-            json={"prompt": "enhance", "agent_model": "ep-bob-token::bob-model"}
+            json={"prompt": "enhance", "agent_model": "ep-bob-owned::bob-model"}
         )
         assert resp.status_code == 200
         # Should report fallback or default, never bob's endpoint
-        assert resp.json().get("agent_model") != "ep-bob-token::bob-model"
+        assert resp.json().get("agent_model") != "ep-bob-owned::bob-model"
     finally:
         db.query(ModelEndpoint).filter(
-            ModelEndpoint.id.in_(["ep-alice-token", "ep-bob-token"])
+            ModelEndpoint.id.in_(["ep-alice-owned", "ep-bob-owned"])
         ).delete()
         db.commit()
         db.close()

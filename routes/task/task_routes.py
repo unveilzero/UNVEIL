@@ -2,7 +2,6 @@
 
 import json
 import logging
-import secrets
 import uuid
 from datetime import datetime
 from typing import Optional, Dict, Any
@@ -17,10 +16,11 @@ from src.constants import DATA_DIR, EMAIL_URGENCY_CACHE_DIR
 from src.endpoint_resolver import resolve_owner_registered_endpoint_url
 from src.task_action_policy import (
     ADMIN_ONLY_TASK_ACTIONS,
+    TaskTriggerType,
     is_admin_only_task_action,
     owner_has_admin_task_privileges,
 )
-from src.task_scheduler import compute_next_run, is_valid_cron, HOUSEKEEPING_DEFAULTS
+from src.task_scheduler import compute_next_run, is_valid_cron, next_run_on_resume, HOUSEKEEPING_DEFAULTS
 from routes.prefs_routes import _load_for_user, _save_for_user
 
 logger = logging.getLogger(__name__)
@@ -157,7 +157,7 @@ class TaskCreate(BaseModel):
     scheduled_day: Optional[int] = None           # day-of-week (0=Mon) or day-of-month
     scheduled_date: Optional[str] = None          # ISO datetime for "once"
     cron_expression: Optional[str] = None         # cron string e.g. "*/5 * * * *"
-    trigger_type: str = "schedule"                # "schedule" | "event" | "webhook"
+    trigger_type: TaskTriggerType = "schedule"
     trigger_event: Optional[str] = None           # e.g. "session_created"
     trigger_count: Optional[int] = None           # fire every N events
     output_target: str = "session"
@@ -178,7 +178,7 @@ class TaskUpdate(BaseModel):
     scheduled_day: Optional[int] = None
     scheduled_date: Optional[str] = None
     cron_expression: Optional[str] = None
-    trigger_type: Optional[str] = None
+    trigger_type: Optional[TaskTriggerType] = None
     trigger_event: Optional[str] = None
     trigger_count: Optional[int] = None
     output_target: Optional[str] = None
@@ -225,7 +225,6 @@ def _task_to_dict(t: ScheduledTask, include_last_run_result: bool = False) -> di
         "run_count": t.run_count or 0,
         "then_task_id": t.then_task_id,
         "notifications_enabled": bool(getattr(t, "notifications_enabled", True)),
-        "webhook_token": t.webhook_token if (t.trigger_type or "schedule") == "webhook" else None,
         "created_at": t.created_at.isoformat() + "Z" if t.created_at else None,
         "updated_at": t.updated_at.isoformat() + "Z" if t.updated_at else None,
     }
@@ -508,11 +507,6 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 cron_expression=req.cron_expression,
             )
 
-        # Generate webhook token if needed
-        webhook_token = None
-        if req.trigger_type == "webhook":
-            webhook_token = secrets.token_urlsafe(32)
-
         task_id = str(uuid.uuid4())
         db = SessionLocal()
         try:
@@ -556,12 +550,11 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 trigger_count=req.trigger_count,
                 trigger_counter=0,
                 next_run=next_run,
-                status="active" if (req.trigger_type in ("event", "webhook") or next_run) else "completed",
+                status="active" if (req.trigger_type == "event" or next_run) else "completed",
                 output_target=req.output_target,
                 model=req.model or None,
                 endpoint_url=endpoint_url,
                 then_task_id=then_task_id,
-                webhook_token=webhook_token,
                 notifications_enabled=notifications_enabled,
                 character_id=(req.character_id or None),
             )
@@ -768,9 +761,6 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 except ValueError as exc:
                     raise HTTPException(400, str(exc)) from exc
             if req.trigger_type is not None:
-                # Generate webhook token when switching to webhook trigger
-                if req.trigger_type == "webhook" and not task.webhook_token:
-                    task.webhook_token = secrets.token_urlsafe(32)
                 task.trigger_type = req.trigger_type
             if req.trigger_event is not None:
                 task.trigger_event = req.trigger_event
@@ -876,11 +866,10 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             _require_admin_for_task_action(user, task.task_type, task.action)
             task.status = "active"
             if (task.trigger_type or "schedule") == "schedule":
-                task.next_run = compute_next_run(
-                    task.schedule, task.scheduled_time,
-                    task.scheduled_day, task.scheduled_date,
-                    cron_expression=task.cron_expression,
-                )
+                try:
+                    task.next_run = next_run_on_resume(db, task)
+                except ValueError as error:
+                    raise HTTPException(400, str(error)) from error
             db.commit()
             return {"ok": True, "status": "active", "next_run": task.next_run.isoformat() + "Z" if task.next_run else None}
         finally:
@@ -1113,49 +1102,6 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             {"name": "email_received", "description": "Fires when new inbox mail is observed"},
             {"name": "skill_added", "description": "Fires when a new skill is created"},
         ]}
-
-    @router.post("/{task_id}/webhook/{token}")
-    async def webhook_trigger(task_id: str, token: str):
-        """Unauthenticated endpoint — the token IS the auth."""
-        db = SessionLocal()
-        try:
-            task = db.query(ScheduledTask).filter(
-                ScheduledTask.id == task_id,
-                ScheduledTask.webhook_token == token,
-                ScheduledTask.status == "active",
-            ).first()
-            if not task:
-                raise HTTPException(404, "Not found")
-            if (
-                is_admin_only_task_action(task.task_type, task.action)
-                and not owner_has_admin_task_privileges(task.owner)
-            ):
-                task.status = "paused"
-                task.next_run = None
-                db.commit()
-                raise HTTPException(403, f"Action '{task.action}' requires admin privileges")
-        finally:
-            db.close()
-        started = await task_scheduler.run_task_now(task_id)
-        if not started:
-            raise HTTPException(409, "Task is already running")
-        return {"ok": True, "message": "Task triggered via webhook"}
-
-    @router.post("/{task_id}/webhook-regenerate")
-    async def regenerate_webhook(request: Request, task_id: str):
-        user = _owner(request)
-        db = SessionLocal()
-        try:
-            task = db.query(ScheduledTask).filter(ScheduledTask.id == task_id).first()
-            if not task:
-                raise HTTPException(404, "Task not found")
-            if user and task.owner != user:
-                raise HTTPException(403, "Access denied")
-            task.webhook_token = secrets.token_urlsafe(32)
-            db.commit()
-            return {"ok": True, "webhook_token": task.webhook_token}
-        finally:
-            db.close()
 
     # --- PARSE NATURAL LANGUAGE → TASK DRAFT (AI) ---
     @router.post("/parse")

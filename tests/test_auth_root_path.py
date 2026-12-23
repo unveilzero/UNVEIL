@@ -3,10 +3,10 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import textwrap
-from urllib.parse import urljoin, urlparse
 
 import pytest
 
@@ -20,57 +20,39 @@ from core.middleware import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_login_page_uses_mount_aware_urls():
-    html = (ROOT / "static/login.html").read_text(encoding="utf-8")
+def _login_page():
+    return (ROOT / "static/login.html").read_text(encoding="utf-8")
 
-    assert "window.__odysseusLoginAppUrl" in html
-    for api_path in (
-        "/api/version",
-        "/api/auth/policy",
+
+def test_login_page_uses_mount_aware_urls():
+    html = _login_page()
+
+    # The base is the page address without its last segment.
+    assert "const appBasePath = window.location.pathname.replace(/\\/+login$/, '');" in html
+    assert "const appUrl = (path) => appBasePath + path;" in html
+    assert set(re.findall(r"appUrl\('([^']*)'\)", html)) == {
         "/api/auth/status",
         "/api/auth/login",
-        "/api/auth/setup",
-        "/api/auth/signup",
+        # Read after the login, for the first load of the app.
         "/api/sessions",
         "/api/auth/features",
         "/api/auth/settings",
-    ):
-        assert f"appUrl('{api_path}')" in html
+        "/",
+    }
+    # Each request and each change of address goes through appUrl.
+    assert html.count("/api/") == html.count("appUrl('/api/")
+    assert html.count("location.replace(") == html.count("window.location.replace(appUrl('/'))") > 0
+    for other_navigation in ("location.href", "location.assign(", "location ="):
+        assert other_navigation not in html
 
-    assert "window.location.replace(appUrl('/'))" in html
-    assert (
-        "__odysseusLoginAppUrl || ((path) => path))('/static/js/theme.js')"
-        in html
-    )
 
+def test_login_page_loads_no_other_file():
+    html = _login_page()
 
-def test_login_page_static_assets_resolve_under_mount_path():
-    html = (ROOT / "static/login.html").read_text(encoding="utf-8")
-    for forbidden in (
-        "fetch('/api/",
-        'fetch("/api/',
-        "window.location.replace('/')",
-        'window.location.replace("/")',
-        "import('/static/",
-        'href="/static/',
-        "url('/static/",
-    ):
-        assert forbidden not in html
-
-    mounted_login_url = "https://example.test/odysseus/login"
-    for relative_asset, mounted_path in (
-        ("static/manifest.json", "/odysseus/static/manifest.json"),
-        (
-            "static/fonts/FiraCode-Regular.woff2",
-            "/odysseus/static/fonts/FiraCode-Regular.woff2",
-        ),
-        (
-            "static/fonts/FiraCode-SemiBold.woff2",
-            "/odysseus/static/fonts/FiraCode-SemiBold.woff2",
-        ),
-    ):
-        assert relative_asset in html
-        assert urlparse(urljoin(mounted_login_url, relative_asset)).path == mounted_path
+    for forbidden in ("/static", "'static", '"static', 'rel="manifest"', "import(", "import ", "@import", "url("):
+        assert forbidden not in html, forbidden
+    loaded = re.findall(r"""\b(?:src|href|srcset|action|poster|data)\s*=\s*["']([^"']*)""", html)
+    assert len(loaded) == 1 and loaded[0].startswith("data:image/svg+xml,")
 
 
 @pytest.mark.parametrize(
@@ -155,12 +137,12 @@ def test_real_auth_middleware_uses_application_relative_path(tmp_path):
                 return None
 
 
-        def _scope(root_path, route_path, downstream):
+        def _scope(method, root_path, route_path, downstream):
             full_path = root_path + route_path
             return {
                 "type": "http",
                 "http_version": "1.1",
-                "method": "GET",
+                "method": method,
                 "scheme": "http",
                 "path": full_path,
                 "raw_path": full_path.encode(),
@@ -173,7 +155,7 @@ def test_real_auth_middleware_uses_application_relative_path(tmp_path):
             }
 
 
-        async def _case(root_path, route_path, *, configured):
+        async def _case(root_path, route_path, *, method="GET", configured=True):
             manager = _AuthManager(configured)
             app_module.auth_manager = manager
             calls = []
@@ -182,10 +164,10 @@ def test_real_auth_middleware_uses_application_relative_path(tmp_path):
                 calls.append(request)
                 return JSONResponse({"reached": True})
 
-            downstream = Starlette(routes=[Route(route_path, endpoint)])
+            downstream = Starlette(routes=[Route(route_path, endpoint, methods=[method])])
             downstream.state.auth_manager = manager
             middleware = app_module.AuthMiddleware(downstream)
-            scope = _scope(root_path, route_path, downstream)
+            scope = _scope(method, root_path, route_path, downstream)
             sent = []
             request_sent = False
 
@@ -205,38 +187,27 @@ def test_real_auth_middleware_uses_application_relative_path(tmp_path):
             return {
                 "status": response_start["status"],
                 "location": headers.get("location"),
+                "body": b"".join(m.get("body", b"") for m in sent).decode(),
                 "called": len(calls),
             }
 
 
         async def main():
-            setup = await _case("/odysseus", "/api/auth/setup", configured=False)
-            mounted_api = await _case("/odysseus", "/api/models", configured=True)
-            mounted_browser = await _case("/odysseus", "/notes", configured=True)
-            webhook = await _case(
-                "/odysseus",
-                "/api/tasks/task-1/webhook/secret-token",
-                configured=True,
-            )
-            static_child = await _case(
-                "/odysseus",
-                "/static/app.js",
-                configured=True,
-            )
-            static_lookalike = await _case(
-                "/odysseus",
-                "/static-v2/app.js",
-                configured=True,
-            )
-            default_api = await _case("", "/api/models", configured=True)
             print("RESULT=" + json.dumps({
-                "setup": setup,
-                "mounted_api": mounted_api,
-                "mounted_browser": mounted_browser,
-                "webhook": webhook,
-                "static_child": static_child,
-                "static_lookalike": static_lookalike,
-                "default_api": default_api,
+                "login_page": await _case("/odysseus", "/login"),
+                "login": await _case("/odysseus", "/api/auth/login", method="POST"),
+                "status": await _case("/odysseus", "/api/auth/status"),
+                "mounted_api": await _case("/odysseus", "/api/models"),
+                "default_api": await _case("", "/api/models"),
+                "no_accounts": await _case("/odysseus", "/api/models", configured=False),
+                "setup": await _case("/odysseus", "/api/auth/setup", method="POST", configured=False),
+                "task_link": await _case(
+                    "/odysseus", "/api/tasks/task-1/webhook/secret-token", method="POST",
+                ),
+                "static_child": await _case("/odysseus", "/static/app.js"),
+                "static_lookalike": await _case("/odysseus", "/static-v2/app.js"),
+                "mounted_browser": await _case("/odysseus", "/notes"),
+                "mounted_browser_post": await _case("/odysseus", "/notes", method="POST"),
             }, sort_keys=True))
 
 
@@ -261,22 +232,24 @@ def test_real_auth_middleware_uses_application_relative_path(tmp_path):
     assert result_line is not None, result.stdout
     payload = json.loads(result_line.removeprefix("RESULT="))
 
-    assert payload["setup"] == {"status": 200, "location": None, "called": 1}
-    assert payload["webhook"] == {"status": 200, "location": None, "called": 1}
-    assert payload["static_child"] == {
-        "status": 200,
-        "location": None,
-        "called": 1,
+    for name in ("login_page", "login", "status"):
+        assert payload.pop(name) == {
+            "status": 200,
+            "location": None,
+            "body": '{"reached":true}',
+            "called": 1,
+        }, name
+    for name in ("static_lookalike", "mounted_browser"):
+        assert payload.pop(name) == {
+            "status": 302,
+            "location": "/odysseus/login",
+            "body": "",
+            "called": 0,
+        }, name
+    # All that remains is refused with the same empty answer.
+    assert set(payload) == {
+        "mounted_api", "default_api", "no_accounts", "setup",
+        "task_link", "static_child", "mounted_browser_post",
     }
-    assert payload["static_lookalike"] == {
-        "status": 302,
-        "location": "/odysseus/login",
-        "called": 0,
-    }
-    assert payload["mounted_browser"] == {
-        "status": 302,
-        "location": "/odysseus/login",
-        "called": 0,
-    }
-    for name in ("mounted_api", "default_api"):
-        assert payload[name] == {"status": 401, "location": None, "called": 0}
+    for name, answer in payload.items():
+        assert answer == {"status": 401, "location": None, "body": "", "called": 0}, name

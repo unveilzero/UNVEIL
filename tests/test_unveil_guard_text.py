@@ -156,7 +156,7 @@ def test_each_person_sees_only_their_own_refusals(monkeypatch):
     guard_message(REFUSED, owner="alice", session_id="s1")
     guard_message(REFUSED, owner="bob", session_id="s2")
     monkeypatch.setattr(unveil_security_routes, "require_admin", not_an_administrator)
-    monkeypatch.setattr(unveil_security_routes, "require_authenticated_request", lambda request: "alice")
+    monkeypatch.setattr(unveil_security_routes, "require_user", lambda request: "alice")
     router = unveil_security_routes.setup_unveil_security_routes()
     status = next(route.endpoint for route in router.routes if route.path.endswith("/status"))
     report = asyncio.run(status(None))
@@ -171,7 +171,7 @@ def test_wording_and_release_control_go_only_to_the_person_they_belong_to(monkey
     router = unveil_security_routes.setup_unveil_security_routes()
     status = next(route.endpoint for route in router.routes if route.path.endswith("/status"))
     for reader, sees_it in (("bob", True), ("the-administrator", False)):
-        monkeypatch.setattr(unveil_security_routes, "require_authenticated_request", lambda request: reader)
+        monkeypatch.setattr(unveil_security_routes, "require_user", lambda request: reader)
         row = asyncio.run(status(None))["recent"][0]
         assert row["tool"] == "web_fetch" and row["reason"] == "text_check:reader_directive"
         assert ("MARKER-WORDS" in row.get("excerpt", "")) is sees_it and ("release_id" in row) is sees_it

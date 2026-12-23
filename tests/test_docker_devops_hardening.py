@@ -62,11 +62,6 @@ def test_compose_files_forward_every_upload_limit_env_var():
         assert expected <= _compose_env_names(path), path.name
 
 
-def test_compose_files_forward_companion_base_url():
-    for path in COMPOSE_FILES:
-        assert "COMPANION_BASE_URL" in _compose_env_names(path), path.name
-
-
 def test_compose_files_forward_first_token_timeout():
     # The local first-event watchdog (src/llm_core.py) reads this from the
     # process environment, so a Docker install can only reach it when the
@@ -156,6 +151,14 @@ def test_docker_entrypoint_does_not_resolve_root_commands_from_app_local_path():
     assert final_exec > path_export
 
 
+def test_docker_entrypoint_stops_when_setup_fails():
+    lines = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8").splitlines()
+    setup_lines = [line for line in lines if "/app/setup.py" in line and not line.startswith("#")]
+
+    assert "set -e" in lines
+    assert setup_lines == ['"$GOSU_BIN" "$ODY_USER" "$PYTHON_BIN" /app/setup.py']
+
+
 def test_docker_entrypoint_ownership_repair_stays_inside_expected_mounts():
     script = (ROOT / "docker" / "entrypoint.sh").read_text(encoding="utf-8")
     assert "find /app -xdev" in script
@@ -219,6 +222,7 @@ def test_docker_entrypoint_cache_parent_with_nested_volume():
                 "docker", "run", "--rm", "--pull=never",
                 "-e", "PUID=23456",
                 "-e", "PGID=23456",
+                "-e", "ODYSSEUS_ADMIN_PASSWORD=disposable-test-password",
                 "-v", f"{volume}:/app/.cache/huggingface",
                 image,
                 "sh", "-c",

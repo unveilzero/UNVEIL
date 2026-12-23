@@ -3,12 +3,8 @@
 `core.middleware.require_admin` grants admin to any request whose
 `current_user == "internal-tool"` (the in-process tool-loopback sentinel),
 and the cookie auth path in app.py sets `current_user` to the raw username.
-Before this fix nothing reserved that name, so a self-service signup (or an
-admin typo) creating the account "internal-tool" was silently treated as an
-admin by every `require_admin`-gated route — a privilege escalation. "api"
-is reserved for the same reason (bearer-token owner attribution collision).
-
-See the privilege-escalation finding from the 2026-06 code review.
+So no login account may have that name. "api" stays reserved because stored
+rows can carry it as their owner.
 """
 
 from types import SimpleNamespace
@@ -49,10 +45,9 @@ def test_create_user_rejects_empty_username(tmp_path):
 
 
 @pytest.mark.parametrize("name", _RESERVED_NAMES)
-def test_setup_rejects_reserved_admin_username(tmp_path, name):
+def test_first_admin_cannot_have_a_reserved_username(tmp_path, name):
     mgr = _fresh_auth_manager(tmp_path)
-    # First-run admin setup funnels through create_user, so it's covered too.
-    assert mgr.setup(name, "pw-123456") is False
+    assert mgr.create_user(name, "pw-123456", is_admin=True) is False
     assert mgr.is_configured is False
 
 
@@ -139,18 +134,6 @@ def test_legacy_reserved_single_user_migrates_to_admin(tmp_path, name):
     assert name not in mgr.users
     assert "admin" in mgr.users
     assert mgr.is_admin("admin") is True
-
-
-def test_token_cache_owner_normalization_requires_current_user():
-    clear_module("core.auth")
-    from core.auth import normalize_known_username
-
-    users = {"alice": {}, "admin": {}}
-
-    assert normalize_known_username(users, " Alice ") == "alice"
-    for name in _RESERVED_NAMES:
-        assert normalize_known_username(users, name) is None
-    assert normalize_known_username(users, "") is None
 
 
 def test_normal_usernames_still_allowed(tmp_path):

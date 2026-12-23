@@ -46,7 +46,7 @@ def test_list_sessions_excludes_other_users_sessions(monkeypatch):
 
     _stub_multipart_if_missing(monkeypatch)
     monkeypatch.setattr(sr, "SessionLocal", _TS)
-    monkeypatch.setattr(sr, "effective_user", lambda request: "alice")
+    monkeypatch.setattr(sr, "get_current_user", lambda request: "alice")
 
     alice_id = str(uuid.uuid4())
     bob_id = str(uuid.uuid4())
@@ -85,7 +85,7 @@ def test_list_sessions_uses_db_when_memory_cache_misses(monkeypatch):
 
     _stub_multipart_if_missing(monkeypatch)
     monkeypatch.setattr(sr, "SessionLocal", _TS)
-    monkeypatch.setattr(sr, "effective_user", lambda request: "alice")
+    monkeypatch.setattr(sr, "get_current_user", lambda request: "alice")
 
     visible_id = str(uuid.uuid4())
     hidden_id = str(uuid.uuid4())
@@ -130,7 +130,7 @@ def test_list_sessions_returns_persisted_cwd(monkeypatch):
 
     _stub_multipart_if_missing(monkeypatch)
     monkeypatch.setattr(sr, "SessionLocal", _TS)
-    monkeypatch.setattr(sr, "effective_user", lambda request: "alice")
+    monkeypatch.setattr(sr, "get_current_user", lambda request: "alice")
 
     sid = str(uuid.uuid4())
     db = _TS()
@@ -179,7 +179,7 @@ def test_patch_session_updates_persisted_cwd(monkeypatch):
 
     _stub_multipart_if_missing(monkeypatch)
     monkeypatch.setattr(sr, "SessionLocal", _TS)
-    monkeypatch.setattr(sr, "effective_user", lambda request: "alice")
+    monkeypatch.setattr(sr, "get_current_user", lambda request: "alice")
     monkeypatch.setattr(sr, "_verify_session_owner", lambda request, sid: None)
 
     sid = str(uuid.uuid4())
@@ -237,7 +237,7 @@ def test_auto_sort_skip_llm_cleans_owner_stamped_sessions_when_auth_disabled(mon
     _stub_multipart_if_missing(monkeypatch)
     monkeypatch.setenv("AUTH_ENABLED", "false")
     monkeypatch.setattr(sr, "SessionLocal", _TS)
-    monkeypatch.setattr(sr, "effective_user", lambda request: None)
+    monkeypatch.setattr(sr, "get_current_user", lambda request: None)
     monkeypatch.setattr(sr, "router", APIRouter(prefix="/api"))
 
     sid = str(uuid.uuid4())

@@ -59,7 +59,7 @@ Why this group over the alternatives:
 
 ## Files included in the first move
 
-The 28 files classified `area_cli` (verified against `_taxonomy.py`):
+The files classified `area_cli` (verified against `_taxonomy.py`), without one that was deleted later:
 
 Note: this inventory was refreshed against current `dev` after `tests/test_research_cli_status.py` was added to the `area_cli` set.
 
@@ -90,7 +90,6 @@ Note: this inventory was refreshed against current `dev` after `tests/test_resea
 - `tests/test_skills_cli_rows.py`
 - `tests/test_tasks_cli_preview.py`
 - `tests/test_theme_cli_store.py`
-- `tests/test_webhook_cli_mask.py`
 
 ## Files intentionally excluded
 

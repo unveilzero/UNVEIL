@@ -20,6 +20,7 @@ from pathlib import Path
 
 try:
     from core.database import SessionLocal, ScheduledTask, TaskRun
+    from src.task_scheduler import next_run_on_resume
     quiet_logs()
 except ModuleNotFoundError as e:
     sys.stderr.write(f"error: {e}\nhint: run from repo root with venv active.\n")
@@ -83,7 +84,6 @@ def cmd_show(args):
         out["prompt_full"] = t.prompt or ""
         out["endpoint_url"] = t.endpoint_url or ""
         out["session_id"] = t.session_id or ""
-        out["webhook_token"] = "***" if t.webhook_token else ""
         runs = db.query(TaskRun).filter(TaskRun.task_id == t.id).order_by(
             TaskRun.started_at.desc()
         ).limit(5).all()
@@ -107,6 +107,11 @@ def _set_status(args, new_status: str):
         t = db.get(ScheduledTask, args.id)
         if not t:
             fail(f"no task with id {args.id!r}")
+        if new_status == "active" and (t.trigger_type or "schedule") == "schedule":
+            try:
+                t.next_run = next_run_on_resume(db, t)
+            except ValueError as error:
+                fail(str(error))
         t.status = new_status
         db.commit()
         db.refresh(t)

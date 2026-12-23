@@ -68,7 +68,6 @@ from core.constants import (
     BASE_DIR, STATIC_DIR, SESSIONS_FILE,
     REQUEST_TIMEOUT, OPENAI_API_KEY, AUTH_FILE,
 )
-from core.database import SessionLocal, ApiToken
 from core.middleware import (
     SecurityHeadersMiddleware,
     get_application_route_path,
@@ -76,18 +75,17 @@ from core.middleware import (
     path_is_route_or_child,
     with_asgi_root_path,
 )
-from core.auth import AuthManager, normalize_known_username
+from core.auth import AuthManager
+from core.first_admin import FirstAdminError, first_admin_needed
 from core.exceptions import (
     SessionNotFoundError, InvalidFileUploadError,
     LLMServiceError, WebSearchError,
 )
 
-import bcrypt as _bcrypt
-
 from src.app_helpers import abs_join, serve_html_with_nonce
 from src.generated_images import GENERATED_IMAGE_HEADERS, resolve_generated_image_path
 from src.owner_identity import auth_disabled
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, Response
 
 # ========= LOGGING =========
 import logging.handlers
@@ -143,7 +141,6 @@ app.add_middleware(
     allow_methods=CORS_ALLOW_METHODS,
     allow_headers=[
         "Accept",
-        "Authorization",
         "Content-Type",
         "X-API-Key",
         "X-Auth-Token",
@@ -301,80 +298,27 @@ if LOCALHOST_BYPASS:
     logger.warning("LOCALHOST_BYPASS is enabled, loopback requests bypass authentication. Do not expose this instance to a network.")
 
 if AUTH_ENABLED:
-    AUTH_EXEMPT_EXACT = {
-        "/api/auth/setup",
-        "/api/auth/signup",
-        "/api/auth/login",
-        "/api/auth/logout",
-        "/api/auth/status",
-        "/api/auth/features",
-        "/api/auth/settings",
-        "/api/auth/integrations/presets",
-        "/api/health",
-        "/api/version",
-        "/login",
-    }
-    AUTH_EXEMPT_PREFIXES = ["/static"]
-    # Dynamic paths whose own handler proves identity via a path-embedded
-    # secret instead of the session/bearer auth. The route handler at
-    # routes/task_routes.py validates the per-task `webhook_token` itself
-    # and returns 404 on mismatch, so the path is the credential — the
-    # UI labels these URLs "no auth needed" precisely because external
-    # callers (Zapier, n8n, curl) can't supply a session cookie. Without
-    # this exemption AuthMiddleware rejects every POST with 401 before
-    # the token is ever checked.
-    import re as _re
-    AUTH_EXEMPT_PATTERNS = [
-        _re.compile(r"^/api/tasks/[^/]+/webhook/[^/]+/?$"),
-    ]
+    # The complete list of requests that are answered without a login. Every
+    # other request gets an empty body: 401, or a redirect to the login page.
+    # A CORS preflight gets an empty answer from CORSMiddleware.
+    OPEN_REQUESTS = frozenset({
+        ("GET", "/login"),
+        ("POST", "/api/auth/login"),
+        ("GET", "/api/auth/status"),
+    })
 
-    def _is_auth_exempt(path: str) -> bool:
-        if path in AUTH_EXEMPT_EXACT:
-            return True
-        if any(path_is_route_or_child(path, p) for p in AUTH_EXEMPT_PREFIXES):
-            return True
-        return any(p.match(path) for p in AUTH_EXEMPT_PATTERNS)
-
-    # In-memory token cache: prefix → list[(token_id, token_hash, owner, scopes)]. The DB
-    # query was running on every API-bearer request and scanning bcrypt
-    # checks linearly. With this cache, we hit the DB only when the cache
-    # version bumps (token created/revoked) — see _token_cache_invalidate
-    # in app.state, called by routes/api_token_routes.
-    _token_cache: dict = {}
-    _token_cache_lock = _asyncio.Lock()
-    _token_cache_dirty = True
-
-    def _token_cache_invalidate():
-        nonlocal_dict = app.state.__dict__
-        nonlocal_dict["_token_cache_dirty"] = True
-    app.state.invalidate_token_cache = _token_cache_invalidate
-    app.state._token_cache = _token_cache
-    app.state._token_cache_dirty = True
-
-    def _refresh_token_cache():
-        """Rebuild the prefix→[(id,hash)] map from the DB."""
-        global _token_cache
-        from collections import defaultdict
-        new_map = defaultdict(list)
-        db = SessionLocal()
-        try:
-            rows = db.query(ApiToken).filter(ApiToken.is_active == True).all()
-            for r in rows:
-                owner_key = normalize_known_username(auth_manager.users, getattr(r, "owner", None))
-                if not owner_key:
-                    logger.warning(
-                        "Ignoring active API token '%s' for unknown auth user '%s'",
-                        getattr(r, "id", ""),
-                        getattr(r, "owner", None),
-                    )
-                    continue
-                scopes = [s.strip() for s in (getattr(r, "scopes", "") or "chat").split(",") if s.strip()]
-                new_map[r.token_prefix].append((r.id, r.token_hash, owner_key, scopes))
-        finally:
-            db.close()
-        _token_cache = dict(new_map)
-        app.state._token_cache = _token_cache
-        app.state._token_cache_dirty = False
+    def _login_required(request: Request, path: str) -> Response:
+        """The answer to a request with no valid login. It has no body."""
+        if (
+            request.method != "GET"
+            or path_is_route_or_child(path, "/api")
+            or path_is_route_or_child(path, "/static")
+        ):
+            return Response(status_code=401)
+        return RedirectResponse(
+            url=with_asgi_root_path(request.scope, "/login"),
+            status_code=302,
+        )
 
     # Headers that prove a request was forwarded by a proxy/tunnel (cloudflared,
     # nginx, Caddy, Tailscale Funnel, …). cloudflared connects to the app FROM
@@ -404,16 +348,18 @@ if AUTH_ENABLED:
     class AuthMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
             path = get_application_route_path(request.scope)
-            # A genuine CORS preflight (OPTIONS + Access-Control-Request-Method)
-            # carries no credentials by design and must reach CORSMiddleware to be
-            # answered. AuthMiddleware is the outermost middleware, so gating the
-            # preflight on auth 401s it before CORS can respond -- which blocks
-            # every cross-origin browser/WebView client before the real request
-            # is sent. Let real preflights through (only OPTIONS w/ the ACRM
-            # header; never a credentialed request).
+            # A genuine CORS preflight (OPTIONS with Origin and
+            # Access-Control-Request-Method) carries no credentials by design.
+            # CORSMiddleware answers it and no route runs. Only its status and
+            # headers are passed on.
             if is_cors_preflight(request.method, request.headers):
-                return await call_next(request)
-            if _is_auth_exempt(path):
+                answer = await call_next(request)
+                headers = {
+                    name: value for name, value in answer.headers.items()
+                    if name not in ("content-length", "content-type")
+                }
+                return Response(status_code=answer.status_code, headers=headers)
+            if (request.method, path) in OPEN_REQUESTS:
                 return await call_next(request)
             # In-process internal-tool token bypass. Used by the agent
             # tool layer when it HTTP-loopbacks to admin-gated routes
@@ -433,7 +379,6 @@ if AUTH_ENABLED:
                         request.state.current_user = _impersonate
                     else:
                         request.state.current_user = INTERNAL_TOOL_USER
-                    request.state.api_token = False
                     return await call_next(request)
             except Exception as _e:
                 logger.warning("Internal tool auth header check failed", exc_info=_e)
@@ -444,82 +389,12 @@ if AUTH_ENABLED:
             # network-exposed deployments regardless.
             if LOCALHOST_BYPASS and _is_trusted_loopback(request):
                 return await call_next(request)
-            if not auth_manager.is_configured:
-                # No users yet — redirect to login for first-time setup
-                if not path.startswith("/api/"):
-                    return RedirectResponse(
-                        url=with_asgi_root_path(request.scope, "/login"),
-                        status_code=302,
-                    )
-                return JSONResponse(status_code=401, content={"error": "Setup required"})
-
-            # --- Bearer token auth (API tokens for external integrations) ---
-            auth_header = request.headers.get("authorization", "")
-            if auth_header.startswith("Bearer ody_"):
-                raw_token = auth_header[7:]
-                # Sanity check: tokens are "ody_" + 43 chars of base64
-                if len(raw_token) < 12 or len(raw_token) > 100:
-                    return JSONResponse(status_code=401, content={"error": "Invalid API token"})
-                prefix = raw_token[:8]
-                try:
-                    if app.state._token_cache_dirty:
-                        async with _token_cache_lock:
-                            if app.state._token_cache_dirty:
-                                await _asyncio.to_thread(_refresh_token_cache)
-                    candidates = list(_token_cache.get(prefix, ()))
-                    matched_id = None
-                    matched_owner = None
-                    matched_scopes = []
-                    for tid, thash, owner, scopes in candidates:
-                        if _bcrypt.checkpw(raw_token.encode(), thash.encode()):
-                            matched_id = tid
-                            matched_owner = owner
-                            matched_scopes = scopes or []
-                            break
-                    if matched_id:
-                        # Update last_used_at off the hot path. Doing it
-                        # inline used to keep the request open across an
-                        # extra commit; do it fire-and-forget instead.
-                        async def _touch_last_used(tid: str):
-                            def _do():
-                                _db = SessionLocal()
-                                try:
-                                    _db.query(ApiToken).filter(ApiToken.id == tid).update(
-                                        {"last_used_at": datetime.utcnow()}
-                                    )
-                                    _db.commit()
-                                finally:
-                                    _db.close()
-                            try:
-                                await _asyncio.to_thread(_do)
-                            except Exception as _e:
-                                logger.debug("Failed to update token last_used_at", exc_info=_e)
-                        _asyncio.create_task(_touch_last_used(matched_id))
-                        # Keep bearer-token callers out of normal cookie/user
-                        request.state.current_user = "api"
-                        request.state.api_token = True
-                        request.state.api_token_id = matched_id
-                        request.state.api_token_owner = matched_owner
-                        request.state.api_token_scopes = matched_scopes
-                        return await call_next(request)
-                except Exception:
-                    logger.warning("API token auth error", exc_info=False)
-                # Invalid bearer token — reject immediately
-                return JSONResponse(status_code=401, content={"error": "Invalid API token"})
-
-            # --- Cookie-based session auth ---
             token = request.cookies.get(SESSION_COOKIE)
             if not auth_manager.validate_token(token):
-                if path.startswith("/api/"):
-                    return JSONResponse(status_code=401, content={"error": "Not authenticated"})
-                return RedirectResponse(
-                    url=with_asgi_root_path(request.scope, "/login"),
-                    status_code=302,
-                )
+                return _login_required(request, path)
 
             # Attach current username to request state for downstream routes
             request.state.current_user = auth_manager.get_username_for_token(token)
-            request.state.api_token = False
             return await call_next(request)
 
     app.add_middleware(AuthMiddleware)
@@ -532,18 +407,17 @@ os.makedirs(STATIC_DIR, exist_ok=True)
 
 
 class _RevalidatingStatic(StaticFiles):
-    """Serve static assets normally, but force the browser to REVALIDATE
-    source files (.js/.css/.html) on every load instead of serving a stale
-    copy from disk cache. The app ships raw ES modules with no build step or
-    versioned URLs, so browsers were caching modules across deploys — a code
-    change wouldn't appear without a manual hard-refresh. `no-cache` keeps the
-    cached bytes but requires a conditional request; unchanged files still
-    return a cheap 304 (ETag/Last-Modified are preserved)."""
+    """Serve static assets, and make the browser REVALIDATE each one on every
+    load instead of serving a stale copy from disk cache. The app ships raw ES
+    modules with no build step, so a cached module would hide a code change
+    until a manual hard-refresh. `no-cache` keeps the cached bytes but requires
+    a conditional request; unchanged files still return a cheap 304
+    (ETag/Last-Modified are preserved). `private` keeps the files out of shared
+    caches, because they are served after login only."""
 
     async def get_response(self, path, scope):
         resp = await super().get_response(path, scope)
-        if path.endswith((".js", ".css", ".html")):
-            resp.headers["Cache-Control"] = "no-cache"
+        resp.headers["Cache-Control"] = "private, no-cache"
         return resp
 
 
@@ -562,9 +436,9 @@ async def serve_generated_image(filename: str, request: Request):
     # 2. Ownership verification:
     # If auth is enabled, verify caller identity and ownership BEFORE probing disk,
     # preventing existence oracles during outages or unauthorized requests.
-    from src.auth_helpers import auth_disabled, effective_user
+    from src.auth_helpers import auth_disabled, get_current_user
     if not auth_disabled():
-        _user = effective_user(request)
+        _user = get_current_user(request)
         if not _user:
             raise HTTPException(status_code=401, detail="Not authenticated")
 
@@ -777,8 +651,7 @@ app.include_router(setup_admin_wipe_routes(session_manager))
 
 # Memory
 from routes.memory.memory_routes import setup_memory_routes
-memory_router = setup_memory_routes(memory_manager, session_manager, memory_vector=memory_vector)
-app.include_router(memory_router)
+app.include_router(setup_memory_routes(memory_manager, session_manager, memory_vector=memory_vector))
 from routes.skills_routes import setup_skills_routes
 app.include_router(setup_skills_routes(skills_manager))
 
@@ -798,8 +671,7 @@ app.include_router(setup_research_routes(research_handler, session_manager=sessi
 
 # History
 from routes.history.history_routes import setup_history_routes
-history_router = setup_history_routes(session_manager, upload_handler=upload_handler)
-app.include_router(history_router)
+app.include_router(setup_history_routes(session_manager, upload_handler=upload_handler))
 
 # Search
 from routes.search.search_routes import setup_search_routes
@@ -853,8 +725,7 @@ logger.info("STT service initialized (provider managed via settings)")
 
 # Documents (artifacts/canvas)
 from routes.document.document_routes import setup_document_routes
-document_router = setup_document_routes(session_manager, upload_handler)
-app.include_router(document_router)
+app.include_router(setup_document_routes(session_manager, upload_handler))
 
 # Signatures (reusable image stamps)
 from routes.signature_routes import setup_signature_routes
@@ -885,8 +756,7 @@ app.include_router(setup_assistant_routes(task_scheduler))
 
 # Calendar (CalDAV)
 from routes.calendar_routes import setup_calendar_routes
-calendar_router = setup_calendar_routes(upload_handler=upload_handler)
-app.include_router(calendar_router)
+app.include_router(setup_calendar_routes(upload_handler=upload_handler))
 
 # Shell (user-facing command execution)
 from routes.shell_routes import setup_shell_routes
@@ -938,13 +808,9 @@ logger.info("AI interaction tools initialized (session, memory, RAG, UI control)
 
 # Webhooks
 from routes.webhook.webhook_routes import setup_webhook_routes
-app.include_router(setup_webhook_routes(webhook_manager, auth_manager, session_manager, api_key_manager))
+app.include_router(setup_webhook_routes(webhook_manager, api_key_manager))
 
-# API Tokens
-from routes.api_token_routes import setup_api_token_routes
-app.include_router(setup_api_token_routes())
-
-logger.info("Webhook & API token routes initialized")
+logger.info("Webhook routes initialized")
 
 # Notes (Google Keep-style notes/todos)
 from routes.note.note_routes import setup_note_routes
@@ -952,23 +818,7 @@ app.include_router(setup_note_routes(task_scheduler, upload_handler=upload_handl
 
 # Email
 from routes.email_routes import setup_email_routes
-email_router = setup_email_routes()
-app.include_router(email_router)
-
-# Codex integration — HTTP surface for the Codex plugin/MCP bridge. Reuses
-# api_token scopes (todos:read|write, email:read|draft|send) so external
-# Codex sessions can only touch the data the user explicitly allowed. Mounted
-# AFTER email so the codex_routes can borrow the email router for shared
-# search/threading helpers.
-from routes.codex_routes import setup_codex_routes, setup_claude_routes
-app.include_router(setup_codex_routes(
-    email_router=email_router,
-    memory_router=memory_router,
-    calendar_router=calendar_router,
-    document_router=document_router,
-    history_router=history_router,
-))
-app.include_router(setup_claude_routes())
+app.include_router(setup_email_routes())
 
 from routes.vault.vault_routes import setup_vault_routes
 app.include_router(setup_vault_routes())
@@ -976,9 +826,6 @@ app.include_router(setup_vault_routes())
 # Contacts (CardDAV)
 from routes.contacts.contacts_routes import setup_contacts_routes
 app.include_router(setup_contacts_routes())
-
-from companion import setup_companion_routes
-app.include_router(setup_companion_routes())
 
 # ========= ROUTES (kept in app.py) =========
 
@@ -1032,7 +879,7 @@ async def serve_library(request: Request):
 
 @app.get("/backgrounds")
 async def serve_backgrounds(request: Request):
-    """Sandbox page for prototyping background effects. No auth required."""
+    """Sandbox page for prototyping background effects."""
     return serve_html_with_nonce(request, abs_join(BASE_DIR, "static/backgrounds.html"))
 
 @app.get("/login")
@@ -1194,6 +1041,8 @@ def _docker_default_gateway_ip() -> str:
 async def _lifespan(app):
     """Modern lifespan context manager replacing deprecated @app.on_event."""
     # ── STARTUP ──
+    if AUTH_ENABLED and first_admin_needed():
+        raise FirstAdminError("There is no admin account. Run python setup.py, then start again.")
     await _startup_event()
     yield
     # ── SHUTDOWN ──

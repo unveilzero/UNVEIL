@@ -47,11 +47,15 @@ def path_is_route_or_child(path: str, prefix: str) -> bool:
 
 def is_cors_preflight(method: str, headers) -> bool:
     """True for a genuine CORS preflight: an OPTIONS request carrying the
-    Access-Control-Request-Method header. Such requests are credential-less by
+    Origin and Access-Control-Request-Method headers. Such requests are credential-less by
     design and must reach CORSMiddleware to be answered -- gating them on auth
     401s the preflight and breaks every cross-origin browser/WebView client.
     Pure so it can be unit-tested without standing up the app."""
-    return method == "OPTIONS" and "access-control-request-method" in headers
+    return (
+        method == "OPTIONS"
+        and "origin" in headers
+        and "access-control-request-method" in headers
+    )
 
 
 def require_admin(request: Request):

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
+# What can start a stored task.
+TaskTriggerType = Literal["schedule", "event"]
+
 ADMIN_ONLY_TASK_ACTIONS = frozenset({
     "run_local",
     "run_script",
